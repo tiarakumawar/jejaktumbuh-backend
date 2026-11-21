@@ -5,27 +5,30 @@ Membantu orang tua mencatat berat dan tinggi badan anak, mendapatkan status gizi
 berdasarkan standar WHO, serta menemukan fasilitas kesehatan dan artikel terkait gizi,
 tumbuh kembang, dan kesehatan gigi anak.
 
-- **URL publik:** `https://jejaktumbuh.stei.fun/api` (ganti sesuai subdomain kelompok)
+- **URL publik:** `https://jejaktumbuh.stei.fun/api`
+- **Repositori backend:** https://github.com/tiarakumawar/jejaktumbuh-backend
+- **Repositori aplikasi mobile:** https://github.com/tiarakumawar/jejaktumbuh-app
 - **Server:** STB HG680-P (Armbian), Docker Compose, Cloudflare Tunnel
+- **Stack:** PocketBase 0.40.5 (dua instance), Nginx 1.28 sebagai API gateway, cloudflared
 
 ## Arsitektur
 
 ```
  Aplikasi mobile / Postman / kelompok lain
-            │ HTTPS
-            ▼
-   Cloudflare Tunnel (container "tunnel", tanpa membuka port router)
-            │ http://gateway:80
-            ▼
-   ┌──────────────┐  /api/auth/...      ┌────────────────────────┐
-   │   gateway    │  /api/children      │ growth-service         │ → SQLite (volume growth_data)
-   │   (Nginx)    │ ──────────────────► │ PocketBase + hook      │
-   │              │  /api/measurements  │ perhitungan z-score    │
-   │              │                     └────────────────────────┘
-   │              │  /api/facilities    ┌────────────────────────┐
-   │              │ ──────────────────► │ recommendation-service │ → SQLite (volume recommendation_data)
-   └──────────────┘  /api/articles      │ PocketBase             │
-                                        └────────────────────────┘
+              |  HTTPS
+              v
+ Cloudflare Tunnel (container "tunnel", tanpa membuka port router)
+              |  http://gateway:80
+              v
+ gateway (Nginx)
+   |
+   |-- /api/auth, /api/children, /api/measurements
+   |       --> growth-service (PocketBase + hook z-score)
+   |           --> SQLite di volume growth_data
+   |
+   '-- /api/facilities, /api/articles
+           --> recommendation-service (PocketBase)
+               --> SQLite di volume recommendation_data
 ```
 
 | Service | Isi | Batas sumber daya |
@@ -62,6 +65,19 @@ menambah. Profil anak dan pengukuran hanya bisa dilihat dan diubah oleh orang tu
 **Validasi:** berat 1 sampai 50 kg, tinggi 40 sampai 150 cm, tanggal pengukuran tidak boleh di
 masa depan atau sebelum tanggal lahir. Pelanggaran dibalas `400 Bad Request`.
 
+## Cara mendapatkan akses
+
+1. Endpoint artikel dan fasilitas bisa langsung dipanggil tanpa login.
+2. Untuk endpoint anak dan pengukuran, daftar akun lewat `POST /api/auth/records`, lalu login
+   lewat `POST /api/auth/auth-with-password`. Hasil login berisi `token`.
+3. Kirim token di header setiap request: `Authorization: Bearer <token>`.
+
+Akun demo untuk pengujian:
+
+| Email | Password |
+|---|---|
+| demo@jejaktumbuh.id | demo12345 |
+
 ## Contoh request
 
 ```bash
@@ -76,12 +92,29 @@ curl -X POST https://jejaktumbuh.stei.fun/api/measurements \
   -d '{"child":"ID_ANAK","measured_at":"2026-11-01 00:00:00.000Z","weight_kg":9.2,"height_cm":80.5}'
 ```
 
-Contoh lengkap ada di `api.http` (ekstensi VS Code REST Client).
+Contoh hasil `POST /api/measurements` (status gizi dihitung otomatis oleh server):
+
+```json
+{
+  "child": "t7dc90rjr6f0u5c",
+  "measured_at": "2026-11-01 00:00:00.000Z",
+  "weight_kg": 9.2,
+  "height_cm": 80.5,
+  "age_months": 23,
+  "z_bb_u": -2.3,
+  "z_tb_u": -2.15,
+  "status_bb_u": "berat badan kurang",
+  "status_tb_u": "pendek",
+  "perlu_periksa": true
+}
+```
+
+Contoh lengkap semua endpoint ada di `api.http` (ekstensi VS Code REST Client).
 
 ## Menjalankan
 
 ```bash
-git clone https://github.com/USERNAME/jejaktumbuh-backend.git
+git clone https://github.com/tiarakumawar/jejaktumbuh-backend.git
 cd jejaktumbuh-backend
 cp .env.example .env              # isi TUNNEL_TOKEN
 docker compose up -d --build      # koleksi dan data contoh dibuat otomatis
