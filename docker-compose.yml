@@ -1,0 +1,53 @@
+name: jejaktumbuh
+
+volumes:
+  growth_data:          # database milik growth-service
+  recommendation_data:  # database milik recommendation-service
+
+services:
+  growth-service:       # PocketBase #1: akun orang tua, profil anak, pengukuran + status gizi
+    build: ./pocketbase
+    restart: unless-stopped
+    volumes:
+      - growth_data:/pb_data
+      - ./growth-service/pb_hooks:/pb_hooks:ro
+      - ./growth-service/pb_migrations:/pb_migrations:ro
+    ports:
+      - "8191:8090"     # dashboard admin (hanya dari jaringan lokal): http://IP_SERVER:8191/_/
+    mem_limit: 256m
+    cpus: 0.5
+
+  recommendation-service:   # PocketBase #2: fasilitas kesehatan + artikel
+    build: ./pocketbase
+    restart: unless-stopped
+    volumes:
+      - recommendation_data:/pb_data
+      - ./recommendation-service/pb_hooks:/pb_hooks:ro
+      - ./recommendation-service/pb_migrations:/pb_migrations:ro
+    ports:
+      - "8192:8090"     # dashboard admin (hanya dari jaringan lokal): http://IP_SERVER:8192/_/
+    mem_limit: 256m
+    cpus: 0.5
+
+  gateway:              # satu pintu masuk API
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    ports:
+      - "8081:80"       # 8080 sudah dipakai KatalogKu di STB yang sama
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - growth-service
+      - recommendation-service
+    mem_limit: 64m
+    cpus: 0.25
+
+  tunnel:               # Cloudflare Tunnel ke https://<nama>.stei.fun / .stei.site
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+    depends_on:
+      - gateway
+    mem_limit: 64m
+    cpus: 0.25
+    profiles: ["tunnel"]

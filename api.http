@@ -1,0 +1,92 @@
+### Uji API JejakTumbuh dengan ekstensi VS Code "REST Client"
+### Klik "Send Request" di atas setiap request, berurutan dari atas.
+
+# Ganti sesuai server: IP STB di jaringan lokal, atau URL Cloudflare
+@baseUrl = http://192.168.1.103:8081/api
+# @baseUrl = https://jejaktumbuh.stei.fun/api
+
+# Nilai di bawah diambil otomatis dari hasil request sebelumnya
+@token = {{login.response.body.$.token}}
+@childId = {{child.response.body.$.id}}
+
+### Cek gateway
+GET {{baseUrl}}/health
+
+### Daftar artikel (publik)
+GET {{baseUrl}}/articles?sort=-created
+
+### Artikel kategori gigi saja
+GET {{baseUrl}}/articles?filter=category='gigi'
+
+### Daftar fasilitas kesehatan (publik)
+GET {{baseUrl}}/facilities
+
+### Cari puskesmas saja
+GET {{baseUrl}}/facilities?filter=type='puskesmas'
+
+### Daftar akun orang tua
+POST {{baseUrl}}/auth/records
+Content-Type: application/json
+
+{
+  "name": "Demo Orang Tua",
+  "email": "demo@jejaktumbuh.id",
+  "password": "demo12345",
+  "passwordConfirm": "demo12345"
+}
+
+### Login
+# @name login
+POST {{baseUrl}}/auth/auth-with-password
+Content-Type: application/json
+
+{
+  "identity": "demo@jejaktumbuh.id",
+  "password": "demo12345"
+}
+
+### Tambah profil anak (wajib token)
+# @name child
+POST {{baseUrl}}/children
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Raka",
+  "birth_date": "2024-11-01 00:00:00.000Z",
+  "sex": "L"
+}
+
+### Lihat daftar anak saya
+GET {{baseUrl}}/children
+Authorization: Bearer {{token}}
+
+### Tambah pengukuran (status gizi dihitung otomatis)
+POST {{baseUrl}}/measurements
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "child": "{{childId}}",
+  "measured_at": "2026-11-01 00:00:00.000Z",
+  "weight_kg": 9.2,
+  "height_cm": 80.5
+}
+
+### Riwayat pengukuran anak, terbaru dulu
+GET {{baseUrl}}/measurements?filter=child='{{childId}}'&sort=-measured_at
+Authorization: Bearer {{token}}
+
+### Uji validasi: berat tidak masuk akal (harus ditolak 400)
+POST {{baseUrl}}/measurements
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "child": "{{childId}}",
+  "weight_kg": 80,
+  "height_cm": 80
+}
+
+### Uji hak akses: tanpa token (hasilnya daftar kosong)
+GET {{baseUrl}}/children
