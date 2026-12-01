@@ -6,6 +6,7 @@ berdasarkan standar WHO, serta menemukan fasilitas kesehatan dan artikel terkait
 tumbuh kembang, dan kesehatan gigi anak.
 
 - **URL publik:** `https://jejaktumbuh.stei.fun/api`
+- **Dokumentasi interaktif (Swagger):** https://jejaktumbuh.stei.fun/api/docs/
 - **Repositori backend:** https://github.com/tiarakumawar/jejaktumbuh-backend
 - **Repositori aplikasi mobile:** https://github.com/tiarakumawar/jejaktumbuh-app
 - **Server:** STB HG680-P (Armbian), Docker Compose, Cloudflare Tunnel
@@ -109,7 +110,9 @@ Contoh hasil `POST /api/measurements` (status gizi dihitung otomatis oleh server
 }
 ```
 
-Contoh lengkap semua endpoint ada di `api.http` (ekstensi VS Code REST Client).
+Contoh lengkap semua endpoint ada di `api.http` (ekstensi VS Code REST Client), dan semua endpoint
+bisa dicoba langsung dari browser di https://jejaktumbuh.stei.fun/api/docs/ (spesifikasi OpenAPI:
+`gateway/docs/openapi.yaml`).
 
 ## Menjalankan
 
