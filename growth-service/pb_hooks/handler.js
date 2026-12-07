@@ -2,18 +2,16 @@
 // Variabel global PocketBase ($app, BadRequestError, __hooks) tersedia di sini
 // karena file ini di-require dari dalam handler.
 
+const toDate = (s) => new Date(String(s).replace(" ", "T"));
+
 function hitungStatusGizi(e) {
   const growth = require(`${__hooks}/growth.js`);
   const rec = e.record;
 
   const weight = rec.getFloat("weight_kg");
   const height = rec.getFloat("height_cm");
-  if (weight < 1 || weight > 50) {
-    throw new BadRequestError("Berat badan harus antara 1 dan 50 kg.");
-  }
-  if (height < 40 || height > 150) {
-    throw new BadRequestError("Tinggi badan harus antara 40 dan 150 cm.");
-  }
+  const errUkuran = growth.validasiUkuran(weight, height);
+  if (errUkuran) throw new BadRequestError(errUkuran);
 
   let child;
   try {
@@ -22,7 +20,6 @@ function hitungStatusGizi(e) {
     throw new BadRequestError("Data anak tidak ditemukan.");
   }
 
-  const toDate = (s) => new Date(String(s).replace(" ", "T"));
   const birth = toDate(child.getString("birth_date"));
   let measuredStr = rec.getString("measured_at");
   if (!measuredStr) {
@@ -36,20 +33,30 @@ function hitungStatusGizi(e) {
   if (measured.getTime() < birth.getTime()) {
     throw new BadRequestError("Tanggal pengukuran tidak boleh sebelum tanggal lahir anak.");
   }
+  const errUsia = growth.validasiUsia(growth.ageInMonths(birth, measured));
+  if (errUsia) throw new BadRequestError(errUsia);
 
   const hasil = growth.assess(child.getString("sex"), birth, measured, weight, height);
-  rec.set("age_months", hasil.age_months);
-  if (hasil.supported) {
-    rec.set("z_bb_u", hasil.z_bb_u);
-    rec.set("z_tb_u", hasil.z_tb_u);
-    rec.set("status_bb_u", hasil.status_bb_u);
-    rec.set("status_tb_u", hasil.status_tb_u);
-    rec.set("perlu_periksa", hasil.perlu_periksa);
-  } else {
-    rec.set("status_bb_u", "di luar rentang standar WHO (0-60 bulan)");
-    rec.set("status_tb_u", "di luar rentang standar WHO (0-60 bulan)");
-    rec.set("perlu_periksa", false);
-  }
+  // Field angka yang tidak berlaku disimpan 0 oleh PocketBase; penanda yang
+  // dipakai adalah status yang kosong ("") dan kolom kelompok_usia.
+  const fields = [
+    "age_months", "kelompok_usia",
+    "z_bb_u", "status_bb_u", "z_tb_u", "status_tb_u",
+    "imt", "z_imt_u", "status_imt_u", "perlu_periksa",
+  ];
+  for (const f of fields) rec.set(f, hasil[f]);
 }
 
-module.exports = { hitung: hitungStatusGizi };
+// Validasi tanggal lahir saat profil anak dibuat atau diubah.
+// Saat update, pengecekan hanya dilakukan kalau tanggal lahir ikut diubah,
+// supaya nama anak yang sudah melewati 19 tahun tetap bisa diubah.
+function cekAnak(e, isUpdate) {
+  const growth = require(`${__hooks}/growth.js`);
+  const birthStr = e.record.getString("birth_date");
+  if (!birthStr) return; // field wajib; pesan error bawaan PocketBase yang akan muncul
+  if (isUpdate && e.record.original().getString("birth_date") === birthStr) return;
+  const err = growth.validasiTanggalLahir(toDate(birthStr), new Date());
+  if (err) throw new BadRequestError(err);
+}
+
+module.exports = { hitung: hitungStatusGizi, cekAnak };
