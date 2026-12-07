@@ -1,0 +1,134 @@
+[
+  {
+    "name": "UPTD Puskesmas Dago",
+    "type": "puskesmas",
+    "address": "Jl. Ir. H. Juanda No.360, Dago, Kec. Coblong",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
+    "schedule": "",
+    "phone": "0812-2112-9536"
+  },
+  {
+    "name": "UPTD Puskesmas Sekeloa",
+    "type": "puskesmas",
+    "address": "Jl. TB. Ismail Bawah No.4, Kec. Coblong",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
+    "schedule": "",
+    "phone": ""
+  },
+  {
+    "name": "UPTD Puskesmas Cikutra Lama",
+    "type": "puskesmas",
+    "address": "Jl. Cikutra Barat No.118, Sadang Serang, Kec. Coblong",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
+    "schedule": "",
+    "phone": ""
+  },
+  {
+    "name": "UPTD Puskesmas Tamansari",
+    "type": "puskesmas",
+    "address": "Jl. Kebon Bibit Utara II No.182/58, Tamansari, Kec. Bandung Wetan",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
+    "schedule": "",
+    "phone": "0857-7969-1319"
+  },
+  {
+    "name": "Puskesmas Ciumbuleuit",
+    "type": "puskesmas",
+    "address": "Jl. Bukit Resik No.1, Hegarmanah, Kec. Cidadap",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
+    "schedule": "",
+    "phone": "(022) 64401158"
+  },
+  {
+    "name": "UPT Puskesmas Ibrahim Adjie",
+    "type": "puskesmas",
+    "address": "Jl. Ibrahim Adjie No.88, Kebonwaru, Kec. Batununggal",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Pemeriksaan kesehatan anak, imunisasi, layanan darurat dan persalinan",
+    "schedule": "Layanan darurat dan persalinan 24 jam",
+    "phone": ""
+  },
+  {
+    "name": "Rumah Sakit Gigi dan Mulut Universitas Padjadjaran (RSGM Unpad)",
+    "type": "dokter_gigi_anak",
+    "address": "Jl. Sekeloa Selatan I No.1, Lebakgede, Kec. Coblong",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Kedokteran gigi anak (pedodonsia), pemeriksaan dan perawatan gigi, ortodonti, IGD gigi",
+    "schedule": "",
+    "phone": "(022) 2533044"
+  },
+  {
+    "name": "Rumah Sakit Santo Borromeus",
+    "type": "rumah_sakit",
+    "address": "Jl. Ir. H. Juanda No.100, Lebakgede, Kec. Coblong",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Poli kesehatan anak, dokter gigi spesialis anak, pelayanan KIA, IGD",
+    "schedule": "IGD 24 jam",
+    "phone": "(022) 2552000"
+  },
+  {
+    "name": "RSUP Dr. Hasan Sadikin",
+    "type": "rumah_sakit",
+    "address": "Jl. Pasteur No.38, Pasteur, Kec. Sukajadi",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Rumah sakit rujukan nasional; poli kesehatan anak, tumbuh kembang anak, IGD",
+    "schedule": "",
+    "phone": "(022) 2551111"
+  },
+  {
+    "name": "RSIA Limijati",
+    "type": "rumah_sakit",
+    "address": "Jl. L.L.R.E. Martadinata No.39, Citarum, Kec. Bandung Wetan",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Kesehatan anak, klinik tumbuh kembang, terapi wicara, terapi okupasi, skrining pertumbuhan, fisioterapi anak",
+    "schedule": "24 jam",
+    "phone": "(022) 4207770"
+  },
+  {
+    "name": "Klinik Tumbuh Kembang Anak Mayapada Hospital Bandung",
+    "type": "klinik_tumbuh_kembang",
+    "address": "Jl. Terusan Buah Batu No.5, Batununggal, Kec. Bandung Kidul",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Asesmen tumbuh kembang, terapi okupasi, terapi wicara, terapi sensori integrasi, fisioterapi anak, psikotes, konseling pola asuh",
+    "schedule": "",
+    "phone": "(022) 86023777"
+  },
+  {
+    "name": "RSKIA Kota Bandung",
+    "type": "rumah_sakit",
+    "address": "Jl. KH Wahid Hasyim (Kopo) No.311",
+    "city": "Bandung",
+    "latitude": null,
+    "longitude": null,
+    "services": "Rumah sakit khusus ibu dan anak milik Pemkot Bandung; poli anak, IGD",
+    "schedule": "",
+    "phone": "(022) 86037777"
+  }
+]

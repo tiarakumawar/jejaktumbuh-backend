@@ -24,6 +24,7 @@ services:
       - recommendation_data:/pb_data
       - ./recommendation-service/pb_hooks:/pb_hooks:ro
       - ./recommendation-service/pb_migrations:/pb_migrations:ro
+      - ./recommendation-service/data:/pb_seed:ro   # data fasilitas asli untuk migrasi
     ports:
       - "8192:8090"     # dashboard admin (hanya dari jaringan lokal): http://IP_SERVER:8192/_/
     mem_limit: 256m
