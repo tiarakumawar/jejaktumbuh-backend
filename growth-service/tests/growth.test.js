@@ -163,13 +163,16 @@ test("batas usia 228/229 bulan", () => {
   assert.match(g.validasiUsia(-1), /0 sampai 228 bulan/);
 });
 
-test("validasi berat dan tinggi menyebut batasnya", () => {
+test("validasi berat menyebut batasnya, tinggi tidak dibatasi", () => {
   assert.equal(g.validasiUkuran(1, 40), null);
   assert.equal(g.validasiUkuran(150, 200), null);
+  assert.equal(g.validasiUkuran(20, 30), null);
+  assert.equal(g.validasiUkuran(70, 215), null);
   assert.match(g.validasiUkuran(0.9, 100), /antara 1 dan 150 kg/);
   assert.match(g.validasiUkuran(150.1, 100), /antara 1 dan 150 kg/);
-  assert.match(g.validasiUkuran(20, 39.9), /antara 40 dan 200 cm/);
-  assert.match(g.validasiUkuran(20, 200.1), /antara 40 dan 200 cm/);
+  assert.match(g.validasiUkuran(20, 0), /lebih dari 0 cm/);
+  assert.match(g.validasiUkuran(20, -5), /lebih dari 0 cm/);
+  assert.match(g.validasiUkuran(20, NaN), /lebih dari 0 cm/);
   assert.match(g.validasiUkuran(NaN, 100), /antara 1 dan 150 kg/);
 });
 

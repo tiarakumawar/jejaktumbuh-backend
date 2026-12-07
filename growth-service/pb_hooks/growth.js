@@ -19,8 +19,6 @@ const LMS_5_19 = require(`${DIR}/who_lms_5_19.js`);
 const BATAS = {
   BERAT_MIN: 1,
   BERAT_MAKS: 150,
-  TINGGI_MIN: 40,
-  TINGGI_MAKS: 200,
   USIA_MAKS: 228,         // bulan (19 tahun tepat; tabel WHO 2007 berakhir di 228 bulan)
   BALITA_MAKS: 60,        // bulan; 0-60 = balita, 61-228 = anak_remaja
   BB_U_MAKS: 120,         // bulan; BB/U hanya dihitung sampai usia 10 tahun
@@ -92,8 +90,9 @@ function validasiUkuran(weightKg, heightCm) {
   if (!(weightKg >= BATAS.BERAT_MIN && weightKg <= BATAS.BERAT_MAKS)) {
     return `Berat badan harus antara ${BATAS.BERAT_MIN} dan ${BATAS.BERAT_MAKS} kg.`;
   }
-  if (!(heightCm >= BATAS.TINGGI_MIN && heightCm <= BATAS.TINGGI_MAKS)) {
-    return `Tinggi badan harus antara ${BATAS.TINGGI_MIN} dan ${BATAS.TINGGI_MAKS} cm.`;
+  // Tinggi badan tidak dibatasi (keputusan tim), cukup angka lebih dari 0 agar IMT bisa dihitung
+  if (!(heightCm > 0) || !isFinite(heightCm)) {
+    return "Tinggi badan harus berupa angka lebih dari 0 cm.";
   }
   return null;
 }
