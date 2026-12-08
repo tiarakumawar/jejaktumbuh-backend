@@ -1,3 +1,4 @@
 .env
 pocketbase/*.zip
 pb_data/
+__pycache__/

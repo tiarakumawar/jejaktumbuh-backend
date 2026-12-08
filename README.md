@@ -263,6 +263,8 @@ node --test growth-service/tests/growth.test.js
 
 Alur lengkap 4 tier (development, testing, staging di VM, production di STB) dan cara cek
 kualitas kode dengan SonarQube for IDE ada di [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Uji beban (k6) dan proyeksi kapasitas (Poisson dan Erlang C) ada di
+[scripts/loadtest/README.md](scripts/loadtest/README.md).
 
 ```bash
 git clone https://github.com/tiarakumawar/jejaktumbuh-backend.git
