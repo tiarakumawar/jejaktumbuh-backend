@@ -1,0 +1,2 @@
+# Skrip shell harus berakhiran baris LF supaya bisa dijalankan di Linux (VM dan STB)
+*.sh text eol=lf

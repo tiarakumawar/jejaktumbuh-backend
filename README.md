@@ -272,13 +272,21 @@ docker compose --profile tunnel ps
 Service `tunnel` hanya ikut berjalan bila memakai `--profile tunnel`. Tanpa flag itu, API hanya bisa
 diakses dari jaringan lokal (`http://IP_SERVER:8081/api`).
 
-Memperbarui server setelah ada perubahan di GitHub:
+Memperbarui server setelah ada perubahan di GitHub memakai `scripts/deploy.sh`. Urutannya sama
+untuk VM staging dan STB: `git pull`, cek file compose, `docker compose up -d --build`, buat ulang
+gateway supaya `nginx.conf` terbaru terbaca, `nginx -t`, tunggu sampai `/api/health`, artikel, dan
+pengukuran membalas 200, lalu tampilkan `docker compose ps`. Tunnel hanya dinyalakan di production.
 
 ```bash
-git pull
-docker compose --profile tunnel up -d --build
-docker compose logs --tail=80 growth-service recommendation-service
+bash scripts/deploy.sh staging      # VM staging (tanpa tunnel)
+bash scripts/deploy.sh production   # STB (dengan tunnel, butuh .env berisi TUNNEL_TOKEN)
 ```
+
+Kalau gagal, lihat log dengan `docker compose logs --tail=80 growth-service recommendation-service gateway`.
+
+**CI:** setiap push dan pull request menjalankan `.github/workflows/ci.yml`: tes perhitungan
+(`node --test`), `docker compose config` (dengan dan tanpa tunnel), `nginx -t` memakai image
+gateway yang sama, dan `shellcheck` untuk skrip deploy. Deploy hanya dilakukan kalau CI hijau.
 
 Migrasi baru di `pb_migrations/` dijalankan otomatis saat container PocketBase dinyalakan ulang.
 
