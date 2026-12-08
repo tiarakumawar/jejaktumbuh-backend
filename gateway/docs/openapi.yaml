@@ -630,8 +630,8 @@ components:
             type: { type: string, enum: [posyandu, puskesmas, klinik_tumbuh_kembang, dokter_gigi_anak, rumah_sakit], example: puskesmas }
             address: { type: string, example: 'Jl. Ir. H. Juanda No.360, Dago, Kec. Coblong' }
             city: { type: string, example: Bandung }
-            latitude: { type: number, description: 0 bila koordinat belum diisi, example: 0 }
-            longitude: { type: number, description: 0 bila koordinat belum diisi, example: 0 }
+            latitude: { type: number, format: double, description: Lintang (derajat desimal; negatif berarti selatan khatulistiwa), example: -6.8760346 }
+            longitude: { type: number, format: double, description: Bujur (derajat desimal), example: 107.6185684 }
             services: { type: string, example: 'Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi' }
             schedule: { type: string, description: Boleh kosong, example: '' }
             phone: { type: string, description: Boleh kosong, example: 0812-2112-9536 }

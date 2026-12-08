@@ -207,7 +207,9 @@ Saat uji dari jaringan lokal, setiap pengguna virtual diberi IP berbeda lewat he
   yang disalin ke laptop, dan stack bisa dipasang ulang di mesin lain dengan `deploy.sh`.
 - SQLite cocok untuk skala kecil sampai menengah. Kalau penggunanya ribuan, perlu database server
   dan lebih dari satu instance.
-- Koordinat fasilitas belum diisi, jadi belum ada fitur "terdekat dari lokasi saya".
+- Koordinat ke-12 fasilitas sudah terisi (contoh: UPTD Puskesmas Dago -6.8760346, 107.6185684),
+  dan aplikasi memakainya untuk membuka lokasi fasilitas di Google Maps. Fitur "terdekat dari
+  lokasi saya" belum ada, karena aplikasi belum membaca lokasi HP dan belum menghitung jarak.
 - Gateway hanya mengecek header `Authorization` ada atau tidak. Request dengan token palsu atau
   kedaluwarsa ke `/api/children` dan `/api/measurements` masih dibalas seperti bawaan PocketBase
   (200 dengan daftar kosong, atau 400 saat create), bukan 401. Datanya tetap tidak bocor karena

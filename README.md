@@ -261,7 +261,7 @@ bisa dicoba langsung dari browser di https://jejaktumbuh.stei.fun/api/docs/ (spe
 | Tabel LMS 61-228 bulan (`who_lms_5_19.js`) | WHO Growth Reference 2007, file expanded tables (.xlsx) yang diunduh dari situs WHO, https://www.who.int/tools/growth-reference-data-for-5to19-years |
 | Kategori status gizi | Permenkes RI No. 2 Tahun 2020 tentang Standar Antropometri Anak, https://www.peraturan.go.id/files/bn7-2020.pdf |
 | Isi artikel | Setiap artikel mencantumkan sumbernya di field `source` (Permenkes 2/2020, Permenkes 41/2014 tentang Pedoman Gizi Seimbang, fact sheet dan pedoman WHO, serta pedoman American Academy of Pediatric Dentistry) |
-| Fasilitas kesehatan | 12 fasilitas di Kota Bandung yang dikumpulkan tim (`recommendation-service/data/facilities.json`). Koordinat belum diisi (bernilai 0). Jadwal dan nomor telepon dapat berubah, jadi sebaiknya dikonfirmasi ke fasilitas |
+| Fasilitas kesehatan | 12 fasilitas di Kota Bandung yang dikumpulkan tim (`recommendation-service/data/facilities.json`). Jadwal dan nomor telepon dapat berubah, jadi sebaiknya dikonfirmasi ke fasilitas |
 
 Perhitungan diuji dengan contoh dari dokumen perhitungan WHO dan nilai kolom SD tabel WHO:
 
