@@ -41,6 +41,42 @@ fasilitas kesehatan dan artikel terkait gizi, tumbuh kembang, dan kesehatan gigi
 
 Setiap service punya database sendiri (database per service).
 
+### Pembatas request dan antrean (antisipasi lonjakan)
+
+STB punya RAM kecil. Kalau ratusan request datang bersamaan dan semuanya diteruskan ke
+PocketBase, memori container bisa habis dan layanan macet. Karena itu gateway memasang
+pembatas request (`limit_req` di `gateway/nginx.conf`) untuk setiap IP pengguna:
+
+| Kondisi (per IP) | Perlakuan |
+|---|---|
+| sampai 10 request/detik | langsung diteruskan ke service |
+| kelebihan 1 sampai 10 request | masuk antrean (buffer), tetap langsung diteruskan |
+| kelebihan 11 sampai 20 request | ditahan di antrean, lalu dilepas sesuai laju 10 request/detik |
+| lebih dari 20 request kelebihan | langsung ditolak dengan `429` |
+
+Jadi lonjakan singkat diserap oleh antrean, dan request di luar kapasitas ditolak di gateway
+sebelum menyentuh PocketBase. Batas memori dan CPU per container (tabel di atas) tetap berlaku,
+sehingga satu service yang sibuk tidak menghabiskan memori STB untuk service lain, termasuk KatalogKu.
+
+Respons saat ditolak (dengan header `Retry-After: 1`):
+
+```json
+{ "data": {}, "message": "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.", "status": 429 }
+```
+
+Catatan:
+- Lewat Cloudflare Tunnel, IP pengguna diambil dari header `CF-Connecting-IP`, sehingga setiap
+  pengguna punya jatah sendiri. Header ini hanya dipercaya kalau request datang dari alamat privat
+  (jaringan Docker atau LAN).
+- `/api/health` dan respons 404 dijawab langsung oleh Nginx tanpa menyentuh PocketBase,
+  sehingga tidak dihitung dalam batas ini.
+
+Cara menguji (Linux atau Git Bash): kirim 40 request bersamaan, sebagian harus dibalas `429`.
+
+```bash
+for i in $(seq 1 40); do curl -s -o /dev/null -w "%{http_code}\n" http://IP_SERVER:8081/api/articles & done | sort | uniq -c
+```
+
 ## Rentang usia dan cara menghitung status gizi
 
 JejakTumbuh menerima anak usia **0 sampai 228 bulan** (di bawah 19 tahun). Usia dihitung dalam
@@ -142,6 +178,7 @@ Pelanggaran dibalas `400` dengan pesan berbahasa Indonesia di field `message`.
 | 401 | token tidak ada atau tidak valid (`/auth/auth-refresh`) | `The request requires valid record authorization token.` |
 | 403 | menambah artikel atau fasilitas tanpa hak admin | `Only superusers can perform this action.` |
 | 404 | data tidak ada atau bukan milik akun ini | `The requested resource wasn't found.` |
+| 429 | lebih dari 10 request/detik per IP dan antrean penuh | `Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.` |
 
 Pesan bawaan PocketBase berbahasa Inggris; pesan validasi JejakTumbuh berbahasa Indonesia.
 

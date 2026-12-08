@@ -29,6 +29,10 @@ info:
     PocketBase (misalnya login gagal atau data tidak ditemukan) berbahasa Inggris.
 
     **CORS:** semua origin diizinkan (`Access-Control-Allow-Origin: *`).
+
+    **Pembatas request:** setiap IP dibatasi rata-rata 10 request/detik. Kelebihan sampai
+    20 request ditampung di antrean; di luar itu semua endpoint (kecuali `/health`) membalas
+    `429` dengan header `Retry-After: 1` (lihat respons `TooManyRequests`).
   contact:
     name: Kelompok JejakTumbuh
     url: https://github.com/tiarakumawar/jejaktumbuh-backend
@@ -548,6 +552,16 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
           example: { status: 404, message: The requested resource wasn't found., data: {} }
+    TooManyRequests:
+      description: Lebih dari 10 request/detik per IP dan antrean (20 request) penuh
+      headers:
+        Retry-After:
+          schema: { type: integer, example: 1 }
+          description: Detik yang disarankan sebelum mencoba lagi
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 429, message: Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi., data: {} }
   schemas:
     Error:
       type: object
