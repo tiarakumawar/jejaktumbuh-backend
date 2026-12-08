@@ -2,3 +2,5 @@
 pocketbase/*.zip
 pb_data/
 __pycache__/
+backups/
+.deploy/

@@ -19,7 +19,7 @@ jobs:
         run: node --test growth-service/tests/growth.test.js
 
   cek-konfigurasi:
-    name: Cek docker compose, Nginx, dan skrip deploy
+    name: Cek docker compose, Nginx, dan skrip deploy/backup
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -44,5 +44,5 @@ jobs:
             -v "$PWD/gateway/docs:/usr/share/nginx/docs:ro" \
             "$IMAGE" nginx -t
 
-      - name: shellcheck skrip deploy
-        run: shellcheck scripts/deploy.sh
+      - name: shellcheck skrip deploy dan backup
+        run: shellcheck scripts/deploy.sh scripts/backup.sh

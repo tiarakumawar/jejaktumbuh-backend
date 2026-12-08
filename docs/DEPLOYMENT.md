@@ -10,29 +10,30 @@ di setiap tier secara berurutan:
     GitHub Actions (CI)            tes otomatis, docker compose config, nginx -t, shellcheck
         |  CI hijau
         v
- 2. Testing  (VM di laptop)        bash scripts/deploy.sh staging, uji fungsi (curl) dan uji beban
+ 2. Testing  (WSL2 di laptop)      bash scripts/deploy.sh staging, uji fungsi (curl) dan uji beban
         |  semua uji lolos
         v
- 3. Staging  (VM di laptop)        salinan production tanpa tunnel, dicoba dari aplikasi di HP
+ 3. Staging  (WSL2 di laptop)      salinan production tanpa tunnel, dicoba dari aplikasi di HP
         |  disetujui
         v
  4. Production (STB)               bash scripts/deploy.sh production, https://jejaktumbuh.stei.fun
+                                   (otomatis backup sebelum deploy; bisa rollback ke versi sebelumnya)
 ```
 
 | Tier | Tempat | Isi | Alamat API |
 |---|---|---|---|
 | Development | laptop (Windows) | kode backend dan aplikasi, tes Node, SonarQube for IDE, Expo Go | memakai API staging atau production |
-| Testing | VM `jt-staging` (Multipass) | stack Docker lengkap, diuji dengan curl dan uji beban | `http://IP_VM:8081/api` |
-| Staging | VM `jt-staging` (Multipass) | stack yang sudah lolos testing, dicoba dari aplikasi seperti pengguna asli | `http://IP_VM:8081/api` |
+| Testing | WSL2 Ubuntu 24.04 (`~/jejaktumbuh-backend`) | stack Docker lengkap, diuji dengan curl dan uji beban | `http://localhost:8081/api` (dari Windows) |
+| Staging | WSL2 Ubuntu 24.04 (`~/jejaktumbuh-backend`) | stack yang sudah lolos testing, dicoba dari aplikasi seperti pengguna asli | `http://IP_LAPTOP:8082/api` (dari HP, lewat portproxy) |
 | Production | STB (Armbian, `/root/jejaktumbuh-backend`) | stack yang sama ditambah Cloudflare Tunnel | `https://jejaktumbuh.stei.fun/api` |
 
-Testing dan staging memakai VM yang sama, karena laptop hanya sanggup menjalankan satu VM 2 GB
-dengan nyaman. Bedanya ada pada tahapnya: pada tahap testing VM diuji otomatis (curl dan uji beban);
-setelah lolos, VM yang sama dipakai sebagai staging untuk dicoba dari aplikasi di HP. Kalau ingin
-dua VM terpisah, ulangi langkah VM di bawah dengan nama `jt-testing`; perintahnya sama persis.
+Testing dan staging memakai instalasi WSL2 yang sama di laptop. Bedanya ada pada tahapnya: pada
+tahap testing staging diuji otomatis (curl dan uji beban); setelah lolos, staging yang sama dicoba
+dari aplikasi di HP.
 
-Skrip `scripts/deploy.sh` menjalankan urutan yang sama di VM dan STB (lihat README bagian
-Menjalankan). Satu-satunya beda: tunnel hanya dinyalakan di production.
+Skrip `scripts/deploy.sh` menjalankan urutan yang sama di staging dan STB (lihat bagian
+"Apa yang dilakukan deploy.sh"). Satu-satunya beda: tunnel hanya dinyalakan di production.
+Setiap perubahan kode backend selalu di-deploy ke staging dulu, baru ke production.
 
 ---
 
@@ -42,7 +43,7 @@ Backend:
 
 ```powershell
 cd C:\Users\gisel\Documents\jejaktumbuh\jejaktumbuh-backend
-node --test growth-service/tests/growth.test.js   # harus 16 pass, 0 fail
+node --test growth-service/tests/growth.test.js   # harus 17 pass, 0 fail
 ```
 
 Aplikasi:
@@ -57,113 +58,115 @@ Setelah push, buka tab **Actions** di GitHub. Lanjut ke tier berikutnya hanya ka
 
 ---
 
-## Tier 2 dan 3: Testing dan Staging (VM Multipass di laptop)
+## Tier 2 dan 3: Testing dan Staging (WSL2 di laptop)
 
-### Persiapan sekali saja (Windows 11 Home)
+Staging berjalan di **WSL2 (Ubuntu 24.04)** di laptop Windows 11. Isinya stack Docker yang sama
+persis dengan STB, hanya tanpa tunnel. WSL2 meneruskan port ke Windows, jadi dari Windows API
+staging bisa dibuka di `http://localhost:8081/api`.
 
-Windows Home tidak punya Hyper-V, jadi Multipass memakai VirtualBox.
+Testing dan staging memakai instalasi WSL yang sama. Pada tahap testing, staging diuji otomatis
+(curl dan uji beban); setelah lolos, staging yang sama dicoba dari aplikasi seperti pengguna asli.
 
-1. Pastikan virtualisasi aktif: Task Manager, tab Performance, CPU, baris **Virtualization: Enabled**.
-   Kalau Disabled, aktifkan Intel VT-x / AMD-V di BIOS.
-2. Pasang **VirtualBox** dari https://www.virtualbox.org/wiki/Downloads
-3. Pasang **Multipass** dari https://multipass.run/install. Saat instalasi pilih **VirtualBox**.
-   Kalau sudah terpasang, jalankan PowerShell sebagai Administrator:
-   ```powershell
-   multipass set local.driver=virtualbox
-   ```
+### Persiapan sekali saja
 
-### Membuat VM
-
-VM perlu tersambung ke jaringan yang sama dengan HP (mode bridged), supaya aplikasi di HP bisa
-memanggil API di VM. Lihat nama adaptor jaringan laptop:
+PowerShell sebagai Administrator:
 
 ```powershell
-multipass networks
+wsl --install -d Ubuntu-24.04
 ```
 
-Buat VM (ganti `Wi-Fi` dengan nama adaptor dari perintah di atas):
-
-```powershell
-multipass launch 24.04 --name jt-staging --memory 2G --cpus 2 --disk 12G --network Wi-Fi
-multipass info jt-staging          # catat IPv4 yang berawalan 192.168. (itu IP_VM)
-```
-
-Ukuran 2 GB RAM dan 2 CPU dipilih supaya mendekati STB, sehingga hasil uji di VM bisa dipakai
-untuk memperkirakan perilaku di STB.
-
-### Memasang Docker dan menjalankan stack (di dalam VM)
-
-```powershell
-multipass shell jt-staging
-```
-
-Perintah di dalam VM:
+Buka **Ubuntu 24.04** dari menu Start, buat user, lalu:
 
 ```bash
 sudo apt update && sudo apt install -y git curl
 curl -fsSL https://get.docker.com | sudo sh
-sudo usermod -aG docker ubuntu
+sudo usermod -aG docker $USER
 exit
 ```
 
-Masuk lagi supaya grup docker aktif, lalu clone dan deploy:
+Tutup jendela Ubuntu, jalankan `wsl --shutdown` di PowerShell, buka Ubuntu lagi supaya grup
+docker aktif. Lalu clone dan deploy:
 
 ```bash
-multipass shell jt-staging
+cd ~
 git clone https://github.com/tiarakumawar/jejaktumbuh-backend.git
 cd jejaktumbuh-backend
 bash scripts/deploy.sh staging
 ```
 
-Skrip berakhir dengan `SELESAI: deploy staging berhasil`. VM tidak butuh `.env` karena tunnel
-tidak dinyalakan. Database VM terpisah dari STB; akun demo, artikel, dan fasilitas dibuat otomatis
-oleh migrasi.
+Skrip berakhir dengan `SELESAI: deploy staging berhasil`. Staging tidak butuh `.env` karena tunnel
+tidak dinyalakan. Database staging terpisah dari STB; akun demo, artikel, dan 12 fasilitas dibuat
+otomatis oleh migrasi.
 
-Memperbarui VM setelah ada push baru (CI harus hijau dulu):
+### Memperbarui staging setiap ada perubahan kode
+
+Setiap kali kode backend berubah dan sudah di-push (CI hijau), staging di-deploy ulang **sebelum**
+production. Di Ubuntu (WSL):
 
 ```bash
-multipass shell jt-staging
-cd jejaktumbuh-backend
+cd ~/jejaktumbuh-backend
+git pull
 bash scripts/deploy.sh staging
 ```
 
-### Tahap testing: uji dari laptop
+`git pull` di depan memastikan versi terbaru `deploy.sh` sendiri yang dijalankan.
 
-Ganti `IP_VM` dengan IP dari `multipass info jt-staging`:
+### Tahap testing: uji dari Windows
 
 ```powershell
-curl.exe http://IP_VM:8081/api/health
-curl.exe "http://IP_VM:8081/api/articles?perPage=1"
-curl.exe "http://IP_VM:8081/api/facilities?perPage=1"
+curl.exe http://localhost:8081/api/health
+curl.exe "http://localhost:8081/api/articles?perPage=1"
+curl.exe "http://localhost:8081/api/facilities?perPage=50"     # totalItems harus 12
 ```
 
-Lalu jalankan seluruh request di `api.http` dengan `@baseUrl = http://IP_VM:8081/api`
-dan uji beban di `scripts/loadtest/` (lihat README di folder tersebut).
+Lalu jalankan seluruh request di `api.http` dengan `@baseUrl = http://localhost:8081/api`
+dan uji beban di `scripts/loadtest/` (lihat README di folder tersebut). Hasil uji beban disimpan
+di folder `hasil-uji/`.
 
-### Tahap staging: aplikasi diarahkan ke VM
+Catatan: uji beban ke `localhost` tidak melewati jaringan sungguhan, dan CPU laptop lebih kuat
+dari STB. Waktu respons staging karena itu lebih kecil dari production; anggap angka kapasitas
+dari staging sebagai batas atas.
+
+### Tahap staging: aplikasi diarahkan ke staging
+
+Aplikasi di HP tidak bisa langsung membuka `localhost` laptop. Teruskan port Windows ke WSL
+(PowerShell sebagai Administrator, sekali saja):
+
+```powershell
+netsh interface portproxy add v4tov4 listenaddress=0.0.0.0 listenport=8082 connectaddress=127.0.0.1 connectport=8081
+New-NetFirewallRule -DisplayName "JejakTumbuh staging" -Direction Inbound -Protocol TCP -LocalPort 8082 -Action Allow
+ipconfig     # catat IPv4 Wi-Fi laptop, misalnya 192.168.1.20 (IP_LAPTOP)
+```
 
 Di repo `jejaktumbuh-app`, ubah `.env`:
 
 ```
-EXPO_PUBLIC_API_URL=http://IP_VM:8081/api
+EXPO_PUBLIC_API_URL=http://IP_LAPTOP:8082/api
 ```
 
 Lalu `npx expo start -c` dan coba aplikasi di HP (HP harus di jaringan yang sama dengan laptop).
 Setelah selesai, kembalikan ke `EXPO_PUBLIC_API_URL=https://jejaktumbuh.stei.fun/api`.
-APK yang dikumpulkan selalu memakai URL production (HTTPS).
-
-Catatan: kalau HP tidak bisa membuka `http://IP_VM:8081/api/health` dari browser, biasanya
-jaringan WiFi memblokir koneksi antarperangkat. Pakai hotspot HP untuk laptop dan HP sekaligus,
-lalu buat ulang VM dengan `--network` yang sesuai.
-
-### Perintah VM lain
+APK yang dikumpulkan selalu memakai URL production (HTTPS). Hapus penerusan port kalau sudah
+tidak dipakai:
 
 ```powershell
-multipass list                 # status VM (Running / Stopped)
-multipass stop jt-staging      # matikan VM
-multipass start jt-staging     # nyalakan lagi; container ikut hidup (restart: unless-stopped)
-multipass delete jt-staging; multipass purge    # hapus VM
+netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=8082
+Remove-NetFirewallRule -DisplayName "JejakTumbuh staging"
 ```
+
+Kalau HP tetap tidak bisa membuka `http://IP_LAPTOP:8082/api/health`, biasanya jaringan WiFi
+memblokir koneksi antarperangkat. Pakai hotspot HP untuk laptop dan HP sekaligus.
+
+### Perintah WSL lain
+
+```powershell
+wsl -l -v                  # status Ubuntu (Running / Stopped)
+wsl --shutdown             # matikan WSL (container ikut berhenti)
+wsl -d Ubuntu-24.04        # nyalakan lagi; container ikut hidup (restart: unless-stopped)
+```
+
+Kalau ingin staging di VM terpisah (misalnya Multipass), langkah di dalam VM sama persis dengan
+langkah di Ubuntu di atas; alamat API menjadi `http://IP_VM:8081/api`.
 
 ---
 
@@ -174,12 +177,11 @@ Hanya dijalankan setelah testing dan staging lolos. Masuk ke STB sebagai root:
 ```bash
 ssh root@IP_STB
 cd /root/jejaktumbuh-backend
+git pull
 bash scripts/deploy.sh production
 ```
 
-Pertama kali (sebelum `scripts/deploy.sh` ada di STB), jalankan dulu `git pull --ff-only`
-supaya skripnya terunduh. `.env` berisi `TUNNEL_TOKEN` sudah ada di STB dan tidak boleh
-di-commit.
+`.env` berisi `TUNNEL_TOKEN` sudah ada di STB dan tidak boleh di-commit.
 
 Cek dari laptop:
 
@@ -189,10 +191,116 @@ curl.exe https://jejaktumbuh.stei.fun/api/health
 
 Aturan production:
 - Jangan mengubah file langsung di STB (misalnya lewat `nano` atau `scp`). Semua perubahan
-  lewat commit, CI, dan VM dulu.
-- Kalau versi baru bermasalah, perbaiki atau batalkan (revert) commit-nya di laptop, push,
-  tunggu CI hijau, uji di VM, lalu jalankan lagi `deploy.sh production`.
+  lewat commit, CI, dan staging dulu.
+- Kalau versi baru bermasalah, lakukan rollback (bagian di bawah), lalu perbaiki atau revert
+  commit-nya di laptop, push, tunggu CI hijau, uji di staging, dan deploy lagi.
 - STB juga menjalankan KatalogKu, jadi uji beban ke STB maksimal skenario 10 pengguna.
+
+---
+
+## Apa yang dilakukan deploy.sh
+
+```
+bash scripts/deploy.sh staging|production
+  1. cadangkan database (scripts/backup.sh)          -> backups/jejaktumbuh-<waktu>-<commit>.tar.gz
+  2. git pull --ff-only (kembali ke main dulu kalau sebelumnya rollback)
+  3. docker compose config
+  4. docker compose up -d --build, buat ulang gateway, nginx -t, tag image dengan commit
+  5. tunggu health, articles, dan measurements membalas 200 (maks. 120 detik)
+  6. tampilkan hasil cek, 7. docker compose ps
+  -> kalau berhasil, versi dicatat di .deploy/riwayat-<tier>.log
+  -> kalau gagal, ditampilkan perintah rollback dan nama file cadangan
+```
+
+### Tag versi
+
+Setiap deploy yang berhasil dicatat beserta commit-nya, dan image PocketBase diberi tag commit:
+
+```bash
+bash scripts/deploy.sh production riwayat
+# 2026-12-08T14:19:19+0700 deploy 3e42aa6 backups/jejaktumbuh-20261208-141919-caef634.tar.gz Tambah cache ...
+docker image ls 'jejaktumbuh-*'
+# jejaktumbuh-growth-service   3e42aa6   ...
+```
+
+Kolomnya: waktu, aksi (deploy/rollback), commit yang terpasang, cadangan yang dibuat sebelum
+deploy itu, dan judul commit. Hook, migrasi, dan `nginx.conf` dipasang dari folder repo, bukan
+dari image, jadi versi aplikasi ditentukan oleh commit git; tag image hanya penanda.
+
+### Rollback
+
+```bash
+bash scripts/deploy.sh production rollback            # ke versi berhasil sebelumnya (dari riwayat)
+bash scripts/deploy.sh production rollback a1b2c3d    # ke commit tertentu (lihat git log --oneline)
+```
+
+Rollback membuat cadangan dulu, memindahkan kode ke commit tujuan (detached HEAD), lalu menjalankan
+langkah 3 sampai 7 yang sama. Hal yang perlu diingat:
+
+- Rollback hanya mengembalikan **kode**. Kalau versi baru sempat menjalankan migrasi yang mengubah
+  data atau struktur tabel, pulihkan juga cadangan yang dibuat sebelum deploy itu (kolom keempat
+  di riwayat): `bash scripts/backup.sh pulihkan backups/NAMA.tar.gz`.
+- Setelah rollback, perbaiki atau revert commit yang bermasalah di `main` dulu. Deploy biasa
+  berikutnya otomatis kembali ke `main` lalu `git pull`.
+- Kalau rollback ke commit yang lebih lama dari fitur rollback ini (sebelum `scripts/backup.sh`
+  ada), `deploy.sh` di commit itu belum mengenal rollback. Sebelum deploy biasa berikutnya,
+  jalankan dulu `git checkout main`.
+
+---
+
+## Cadangan database (backup)
+
+`scripts/backup.sh` mengemas kedua volume PocketBase (`growth_data` dan `recommendation_data`)
+menjadi satu file di `backups/`. Selama pengemasan (beberapa detik) kedua PocketBase di-pause,
+jadi tidak ada tulisan baru ke SQLite; request yang datang saat itu hanya tertunda, tidak gagal.
+`deploy.sh` memanggilnya otomatis sebelum setiap deploy dan rollback.
+
+```bash
+bash scripts/backup.sh                                   # buat cadangan sekarang
+bash scripts/backup.sh daftar                            # lihat cadangan
+bash scripts/backup.sh pulihkan backups/NAMA.tar.gz      # kembalikan (minta ketik YA)
+SIMPAN=14 bash scripts/backup.sh                         # simpan 14 cadangan terbaru (bawaan 7)
+```
+
+`pulihkan` mencadangkan keadaan sekarang dulu, menghentikan kedua PocketBase, mengganti isi
+volume dengan isi file, lalu menyalakannya lagi dan mengecek `/api/articles`.
+
+Cadangan di STB ikut hilang kalau kartu memorinya rusak, jadi salin juga ke laptop sesekali
+(PowerShell):
+
+```powershell
+scp root@IP_STB:/root/jejaktumbuh-backend/backups/*.tar.gz .
+```
+
+Cadangan harian otomatis (opsional, di STB): `crontab -e`, tambahkan
+
+```
+30 2 * * * cd /root/jejaktumbuh-backend && bash scripts/backup.sh >> backups/cron.log 2>&1
+```
+
+---
+
+## Cache di gateway
+
+`GET /api/articles` dan `GET /api/facilities` di-cache 30 detik oleh Nginx (`proxy_cache` di
+`gateway/nginx.conf`). Request yang sama dalam 30 detik dijawab gateway tanpa menyentuh PocketBase,
+sehingga beban CPU dan memori STB berkurang untuk data yang paling sering dibaca.
+
+| Aturan | Alasan |
+|---|---|
+| Hanya articles dan facilities | publik, hanya baca, jarang berubah |
+| Berlaku 30 detik | perubahan oleh admin tetap cepat terlihat |
+| Kunci = URL lengkap + header Origin | PocketBase hanya mengirim header CORS kalau ada Origin; tanpa ini respons dari aplikasi HP bisa tersaji ke browser tanpa CORS |
+| Request dengan `Authorization` tidak memakai cache | aman kalau suatu saat ada data per pengguna |
+| Salinan lama tetap dipakai kalau PocketBase error atau restart | aplikasi tetap bisa menampilkan artikel saat service sedang dinyalakan ulang |
+
+Cara mengecek: header `X-Cache-Status` bernilai `MISS` pada request pertama, lalu `HIT`.
+
+```bash
+curl -s -o /dev/null -D - "http://localhost:8081/api/articles?perPage=1" | grep -i x-cache
+```
+
+Pembatas request (10 request/detik per IP) tetap berlaku juga untuk respons dari cache.
 
 ---
 

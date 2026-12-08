@@ -245,7 +245,7 @@ paths:
     get:
       tags: [Anak]
       summary: Daftar profil anak milik akun yang login
-      description: Tanpa token, hasilnya daftar kosong (bukan 401), karena data disaring per pemilik.
+      description: Tanpa header Authorization, gateway membalas 401. Dengan token, hanya anak milik akun itu yang tampil.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/page'
@@ -258,6 +258,7 @@ paths:
             semua: { summary: Tanpa filter, value: '' }
             laki: { summary: Anak laki-laki, value: "sex='L'" }
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
           description: Daftar anak
           content:
@@ -286,6 +287,7 @@ paths:
               balita: { summary: Balita, value: { name: Raka, birth_date: '2024-11-01 00:00:00.000Z', sex: L } }
               sekolah: { summary: Anak usia sekolah, value: { name: Salsa, birth_date: '2018-08-15 00:00:00.000Z', sex: P } }
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
           description: Profil anak dibuat
           content:
@@ -313,6 +315,7 @@ paths:
       summary: Detail profil anak
       security: [{ bearerAuth: [] }]
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
           description: Detail anak
           content:
@@ -334,6 +337,7 @@ paths:
                 birth_date: { type: string, example: '2024-11-01 00:00:00.000Z' }
                 sex: { type: string, enum: [L, P] }
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
           description: Profil diperbarui
           content:
@@ -346,6 +350,7 @@ paths:
       summary: Hapus profil anak beserta riwayat pengukurannya
       security: [{ bearerAuth: [] }]
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '204': { description: 'Terhapus, tanpa isi' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -372,6 +377,7 @@ paths:
             remaja: { summary: Hanya kelompok anak dan remaja, value: "kelompok_usia='anak_remaja'" }
             periksa: { summary: Yang disarankan periksa, value: 'perlu_periksa=true' }
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
           description: Daftar pengukuran
           content:
@@ -403,6 +409,7 @@ paths:
               balita: { summary: Balita 23 bulan, value: { child: t7dc90rjr6f0u5c, measured_at: '2026-11-01 00:00:00.000Z', weight_kg: 9.2, height_cm: 80.5 } }
               sekolah: { summary: Anak 8 tahun, value: { child: ID_ANAK, measured_at: '2026-12-01 00:00:00.000Z', weight_kg: 23.6, height_cm: 126 } }
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
           description: Pengukuran tersimpan beserta hasil penilaian
           content:
@@ -467,6 +474,7 @@ paths:
       summary: Detail pengukuran
       security: [{ bearerAuth: [] }]
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
           description: Detail pengukuran
           content:
@@ -487,6 +495,7 @@ paths:
                 weight_kg: { type: number }
                 height_cm: { type: number }
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
           description: Pengukuran diperbarui
           content:
@@ -499,6 +508,7 @@ paths:
       summary: Hapus pengukuran
       security: [{ bearerAuth: [] }]
       responses:
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '204': { description: 'Terhapus, tanpa isi' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -540,6 +550,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
           example: { status: 401, message: The request requires valid record authorization token., data: {} }
+    LoginDiperlukan:
+      description: Header Authorization tidak ada. Dibalas gateway tanpa diteruskan ke service.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 401, message: Login diperlukan. }
     Forbidden:
       description: Tidak punya hak, misalnya menambah artikel atau fasilitas (khusus admin)
       content:

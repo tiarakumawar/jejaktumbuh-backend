@@ -1,0 +1,9 @@
+
+== Uji beban JejakTumbuh: 10 pengguna, 60s, http://localhost:8081/api ==
+articles       rata-rata      6.0 ms   median      4.6 ms   p95     13.2 ms
+facilities     rata-rata      5.5 ms   median      4.0 ms   p95     11.6 ms
+measurements   rata-rata      6.7 ms   median      4.9 ms   p95     12.6 ms
+total request  1773 (29.27 request/detik)
+ditolak 429    0
+gagal lain     0.00 %
+ringkasan disimpan di hasil-uji/hasil-staging-10vu.json

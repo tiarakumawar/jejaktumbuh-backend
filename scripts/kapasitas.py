@@ -82,6 +82,11 @@ def proyeksi(n, laju_pengguna, s_detik, c):
     return lam, rho, pw, wq, wq + s_detik
 
 
+def poisson(k, lam):
+    """Peluang tepat k kedatangan dalam satu detik bila rata-ratanya lam."""
+    return math.exp(-lam) * lam**k / math.factorial(k)
+
+
 def ms(x):
     return "tak hingga" if math.isinf(x) else f"{x * 1000:.1f}"
 
@@ -106,6 +111,8 @@ def main():
     p.add_argument("--batas", type=float, default=0.8, help="batas utilisasi aman (default 0.8)")
     p.add_argument("--n", default="1,5,10,25,50,100,200,500",
                    help="daftar jumlah pengguna aktif yang diproyeksikan")
+    p.add_argument("--poisson-n", type=int, default=50,
+                   help="jumlah pengguna aktif untuk tabel distribusi Poisson (default 50)")
     arg = p.parse_args()
 
     files = []
@@ -144,6 +151,24 @@ def main():
         ["Kedatangan", "Poisson", "lambda = N x lambda_1"],
         ["Batas utilisasi aman", f"{arg.batas * 100:.0f}%", ""],
     ])
+
+    # Distribusi Poisson: berapa request datang dalam satu detik untuk poisson_n pengguna aktif.
+    # Baris ditampilkan sampai peluang kumulatif mencapai 99,9%.
+    lam_p = arg.poisson_n * arg.laju_pengguna
+    baris_p, kumulatif, k = [], 0.0, 0
+    while kumulatif < 0.999 and k <= 1000:
+        pk = poisson(k, lam_p)
+        kumulatif += pk
+        baris_p.append([k, f"{pk * 100:.2f}%", f"{kumulatif * 100:.2f}%", f"{max(0.0, 1 - kumulatif) * 100:.2f}%"])
+        k += 1
+    tabel(f"Distribusi Poisson kedatangan per detik (N = {arg.poisson_n}, lambda = {lam_p:.2f} request/detik)",
+          ["k request dalam 1 detik", "P(X = k)", "P(X <= k)", "P(X > k)"], baris_p)
+    if c * mu > k - 1:
+        print(f"\nDalam 1 detik server sanggup melayani kira-kira {c * mu:.0f} request, di atas k terbesar pada "
+              f"tabel ({k - 1}), jadi lonjakan acak dari {arg.poisson_n} pengguna aktif masih terlayani.")
+    else:
+        print(f"\nDalam 1 detik server hanya sanggup melayani kira-kira {c * mu:.0f} request, kurang dari k terbesar "
+              f"pada tabel ({k - 1}), jadi lonjakan acak dari {arg.poisson_n} pengguna aktif akan membuat antrean.")
 
     n_maks = math.floor(arg.batas * c * mu / arg.laju_pengguna)
     daftar_n = sorted({int(x) for x in arg.n.split(",") if x.strip()} | {n_maks, n_maks + 1})

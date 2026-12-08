@@ -77,6 +77,15 @@ Cara menguji (Linux atau Git Bash): kirim 40 request bersamaan, sebagian harus d
 for i in $(seq 1 40); do curl -s -o /dev/null -w "%{http_code}\n" http://IP_SERVER:8081/api/articles & done | sort | uniq -c
 ```
 
+### Cache singkat di gateway
+
+`GET /api/articles` dan `GET /api/facilities` di-cache 30 detik oleh Nginx. Request yang sama dalam
+30 detik dijawab gateway tanpa menyentuh PocketBase. Header `X-Cache-Status` menunjukkan `MISS`
+(dari PocketBase) atau `HIT` (dari cache). Kunci cache memuat header `Origin` supaya header CORS
+tetap benar, request ber-token tidak memakai cache, dan kalau PocketBase sedang restart salinan
+lama tetap disajikan. Artikel atau fasilitas yang diubah admin terlihat paling lama 30 detik kemudian.
+Rincian di [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#cache-di-gateway).
+
 ## Rentang usia dan cara menghitung status gizi
 
 JejakTumbuh menerima anak usia **0 sampai 228 bulan** (di bawah 19 tahun). Usia dihitung dalam
@@ -152,8 +161,8 @@ Parameter `filter` memakai sintaks PocketBase. Di luar Swagger, nilainya perlu d
 
 **Hak akses:** artikel dan fasilitas boleh dibaca siapa saja, tetapi hanya admin yang bisa
 menambah atau mengubah (klien publik mendapat `403`). Profil anak dan pengukuran hanya bisa
-dilihat dan diubah oleh orang tua pemiliknya. Tanpa token, `GET /api/children` mengembalikan
-daftar kosong, bukan `401`.
+dilihat dan diubah oleh orang tua pemiliknya. Request ke `/api/children` dan `/api/measurements`
+tanpa header `Authorization` langsung dibalas `401` oleh gateway (kecuali preflight `OPTIONS`).
 
 **Validasi:**
 - Berat badan 1 sampai 150 kg.
@@ -175,6 +184,7 @@ Pelanggaran dibalas `400` dengan pesan berbahasa Indonesia di field `message`.
 | 400 | validasi JejakTumbuh gagal | `Tinggi badan harus berupa angka lebih dari 0 cm.` |
 | 400 | login salah | `Failed to authenticate.` |
 | 400 | email sudah terdaftar | `Failed to create record.` (rincian di `data.email`) |
+| 401 | tanpa header `Authorization` ke `/children` atau `/measurements` (dibalas gateway) | `Login diperlukan.` |
 | 401 | token tidak ada atau tidak valid (`/auth/auth-refresh`) | `The request requires valid record authorization token.` |
 | 403 | menambah artikel atau fasilitas tanpa hak admin | `Only superusers can perform this action.` |
 | 404 | data tidak ada atau bukan milik akun ini | `The requested resource wasn't found.` |
@@ -278,20 +288,25 @@ Service `tunnel` hanya ikut berjalan bila memakai `--profile tunnel`. Tanpa flag
 diakses dari jaringan lokal (`http://IP_SERVER:8081/api`).
 
 Memperbarui server setelah ada perubahan di GitHub memakai `scripts/deploy.sh`. Urutannya sama
-untuk VM staging dan STB: `git pull`, cek file compose, `docker compose up -d --build`, buat ulang
-gateway supaya `nginx.conf` terbaru terbaca, `nginx -t`, tunggu sampai `/api/health`, artikel, dan
-pengukuran membalas 200, lalu tampilkan `docker compose ps`. Tunnel hanya dinyalakan di production.
+untuk staging (WSL2 di laptop) dan STB: cadangkan database, `git pull`, cek file compose,
+`docker compose up -d --build`, buat ulang gateway supaya `nginx.conf` terbaru terbaca, `nginx -t`,
+tunggu sampai `/api/health`, artikel, dan pengukuran membalas 200, lalu catat versinya.
+Tunnel hanya dinyalakan di production. Setiap perubahan selalu di-deploy ke staging dulu.
 
 ```bash
-bash scripts/deploy.sh staging      # VM staging (tanpa tunnel)
-bash scripts/deploy.sh production   # STB (dengan tunnel, butuh .env berisi TUNNEL_TOKEN)
+git pull && bash scripts/deploy.sh staging      # staging (tanpa tunnel)
+git pull && bash scripts/deploy.sh production   # STB (dengan tunnel, butuh .env berisi TUNNEL_TOKEN)
+bash scripts/deploy.sh production rollback      # kembali ke versi berhasil sebelumnya
+bash scripts/deploy.sh production riwayat       # daftar versi yang pernah di-deploy
+bash scripts/backup.sh                          # cadangan database manual (backups/)
+bash scripts/backup.sh pulihkan backups/NAMA.tar.gz
 ```
 
 Kalau gagal, lihat log dengan `docker compose logs --tail=80 growth-service recommendation-service gateway`.
 
 **CI:** setiap push dan pull request menjalankan `.github/workflows/ci.yml`: tes perhitungan
 (`node --test`), `docker compose config` (dengan dan tanpa tunnel), `nginx -t` memakai image
-gateway yang sama, dan `shellcheck` untuk skrip deploy. Deploy hanya dilakukan kalau CI hijau.
+gateway yang sama, dan `shellcheck` untuk skrip deploy dan backup. Deploy hanya dilakukan kalau CI hijau.
 
 Migrasi baru di `pb_migrations/` dijalankan otomatis saat container PocketBase dinyalakan ulang.
 
