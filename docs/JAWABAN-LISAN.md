@@ -3,8 +3,9 @@
 Catatan jawaban singkat untuk pertanyaan yang mungkin muncul saat presentasi. Angka di sini
 diambil dari uji di staging (WSL2 di laptop) tanggal 8 Desember 2026, commit `2e8423b`. **Semua
 uji (curl dan uji beban) dijalankan setelah cache gateway dan pengecekan 401 aktif.** Uji beban
-production di STB (1 dan 10 pengguna, lewat jaringan lokal) dijalankan di hari yang sama, lihat
-bagian 6. Hasil lengkapnya ada di folder `hasil-uji/`.
+production di STB (1 dan 10 pengguna, lewat jaringan lokal) dijalankan di hari yang sama, dan
+kapasitas keduanya sudah diukur: **826 pengguna aktif di STB, 1.568 di staging** (bagian 6).
+Hasil lengkapnya ada di folder `hasil-uji/`.
 
 ---
 
@@ -132,6 +133,27 @@ supaya SQLite tidak sedang ditulis; request hanya tertunda. Pemulihan:
 dicadangkan dulu). Disimpan 7 cadangan terbaru, dan sesekali disalin ke laptop karena kartu
 memori STB bisa rusak.
 
+**Rollback di deploy.sh mengembalikan data juga?**
+Tidak, rollback hanya mengembalikan kode ke commit sebelumnya. Perubahan data dari migrasi yang
+sudah jalan tetap ada di database. Untuk mengembalikan data, ada dua cara: `pocketbase migrate down`
+(menjalankan fungsi down migrasi terakhir), atau memulihkan backup otomatis yang dibuat
+`deploy.sh` sebelum setiap deploy dan rollback. Kalau deploy gagal, `deploy.sh` menampilkan
+kedua perintah itu beserta nama file backup-nya.
+
+**Bug apa yang ditemukan lewat staging?**
+`deploy.sh` tidak me-restart PocketBase, padahal PocketBase hanya menjalankan migrasi baru saat
+menyala. Akibatnya migrasi baru tidak jalan di STB. Di staging bug ini tidak kelihatan, karena di
+laptop setiap build menghasilkan image baru sehingga container selalu dibuat ulang. Perbaikannya:
+`deploy.sh` sekarang otomatis me-restart service yang folder `pb_migrations` atau `pb_hooks`-nya
+berubah (atau semua dengan `--restart`). Perbaikan ini diuji dulu di stack terpisah, termasuk
+migrasi yang sengaja dibuat gagal, sebelum dipakai di staging dan production.
+
+**Kenapa staging muncul peringatan TUNNEL_TOKEN?**
+Staging sengaja tidak dibuka ke internet, jadi token Cloudflare Tunnel tidak diisi di sana.
+Docker Compose tetap membaca seluruh `docker-compose.yml`, termasuk service tunnel, lalu
+memperingatkan bahwa variabelnya kosong. Peringatan itu tidak berpengaruh, karena container tunnel
+hanya dinyalakan di production.
+
 ---
 
 ## 6. Uji beban dan kapasitas
@@ -170,30 +192,43 @@ Pengguna mengirim request secara acak dan saling bebas, jadi jumlah request yang
 detik dimodelkan sebagai distribusi Poisson. Kalau satu pengguna aktif rata-rata mengirim
 0,1 request/detik (satu layar tiap 10 detik), maka 50 pengguna menghasilkan λ = 5 request/detik.
 Dari tabel Poisson, peluang lebih dari 10 request datang dalam satu detik hanya 1,37%, dan
-lebih dari 13 request hanya 0,07%. Server sanggup sekitar 196 request/detik, jadi lonjakan acak
-dari 50 pengguna masih sangat jauh dari batas.
+lebih dari 13 request hanya 0,07%. Server sanggup sekitar 103 request/detik di STB (196 di
+staging), jadi lonjakan acak dari 50 pengguna masih sangat jauh dari batas.
 
 **Apa itu Erlang C dan bagaimana dipakai?**
 Erlang C adalah rumus antrean M/M/c: kedatangan Poisson, waktu layanan eksponensial, c server.
 Rumus ini memberi peluang sebuah request harus antre, lalu waktu tunggu rata-rata
-Wq = C / (cμ - λ) dan waktu respons W = Wq + S. Parameternya dari uji 1 pengguna: waktu layanan
-S = 5,1 ms (rata-rata ketiga endpoint), jadi μ = 1/S ≈ 196 request/detik, dengan c = 1 (perkiraan
-aman karena PocketBase dibatasi 0,5 CPU). Dengan batas utilisasi aman 80%, server melayani sampai
-sekitar **1.568 pengguna aktif bersamaan** (λ ≈ 157 request/detik, waktu respons ≈ 25 ms).
+Wq = C / (cμ - λ) dan waktu respons W = Wq + S. Waktu layanan S diambil dari uji 1 pengguna
+(rata-rata ketiga endpoint), μ = 1/S, dan c = 1 (perkiraan aman karena PocketBase dibatasi
+0,5 CPU). Kapasitas adalah jumlah pengguna aktif sampai utilisasi server mencapai 80%.
 
-S ini rata-rata dari campuran request yang sama dengan skenario uji: dua bacaan yang sebagian
-besar dijawab cache dan satu tulisan ke database. Kalau pengguna nyata lebih banyak mencatat
-pengukuran, S mendekati 8,8 ms (waktu `POST /api/measurements`) dan kapasitasnya turun menjadi
-sekitar 900 pengguna aktif.
+**Berapa kapasitas JejakTumbuh? Kenapa staging dan production berbeda?**
+Keduanya sudah diukur dengan cara yang sama. Untuk production, angka yang dipakai adalah
+**826 pengguna aktif bersamaan di STB**. Staging di laptop sanggup **1.568**.
 
-**Apakah angka 1.568 itu berlaku di STB?**
-Tidak. Uji staging dilakukan ke `localhost` di laptop, jadi tidak ada waktu jaringan dan CPU
-laptop lebih kuat dari STB. Angka staging adalah batas atas. Uji di STB memberi S = 9,7 ms,
-sehingga kapasitas production sekitar **826 pengguna aktif**, kira-kira setengah dari staging
-(lihat pertanyaan berikutnya). Di staging, model c = 1 cenderung pesimis: pada uji 50 pengguna
-server benar-benar melayani 142 request/detik dengan rata-rata 5,4 ms, padahal model
-memperkirakan sekitar 19 ms pada beban itu (utilisasi 73%). Penyebabnya, PocketBase melayani
-request secara paralel dan beban terbagi ke dua service.
+| | Staging (laptop) | Production (STB) |
+|---|---|---|
+| S (uji 1 pengguna) | 5,1 ms | 9,7 ms |
+| μ = 1/S | 196 request/detik | 103 request/detik |
+| Pengguna aktif maksimum (utilisasi 80%) | 1.568 | 826 |
+| Waktu respons pada batas itu | sekitar 25 ms | sekitar 48 ms |
+| Bila semua request mencatat pengukuran | sekitar 900 (S = 8,8 ms) | sekitar 430 (S = 18,6 ms) |
+
+STB sekitar 1,9 kali lebih lambat, jadi kapasitasnya sekitar 53% dari staging. Staging diuji ke
+`localhost` dengan CPU laptop yang lebih kuat, jadi angka staging adalah batas atas. Bacaan yang
+di-cache Nginx hanya bertambah sekitar 2 ms di STB (termasuk waktu jaringan lokal), sedangkan
+`POST /api/measurements` paling melambat (8,8 menjadi 18,6 ms) karena menulis SQLite ke
+penyimpanan STB dan menghitung z-score dengan CPU STB. S adalah rata-rata campuran request yang
+sama dengan skenario uji (dua bacaan yang sebagian besar dijawab cache dan satu tulisan), jadi
+kalau pengguna nyata lebih banyak mencatat pengukuran, kapasitasnya turun ke baris terakhir tabel.
+
+Di STB, model cocok dengan kenyataan: pada 10 pengguna (27,4 request/detik) model memperkirakan
+utilisasi 27% dan waktu respons sekitar 13 ms, hasil uji 14,4 ms. Angka 826 sedikit pesimis karena
+S production sudah termasuk waktu jaringan dari laptop ke STB. Di staging model justru pesimis:
+pada 50 pengguna server melayani 142 request/detik dengan rata-rata 5,4 ms, padahal model
+memperkirakan sekitar 19 ms, karena PocketBase melayani request secara paralel dan beban terbagi
+ke dua service. Untuk aplikasi pemantauan tumbuh kembang anak, ratusan pengguna aktif bersamaan
+sudah lebih dari cukup.
 
 **Bagaimana hasil uji beban di production (STB)?**
 Uji dijalankan dari laptop lewat jaringan lokal ke `http://192.168.1.100:8081/api`, bukan lewat
@@ -214,26 +249,9 @@ Keduanya lulus batas (gagal < 1%, p95 < 2 detik). Rata-rata per endpoint (ms):
 | GET /api/facilities (di-cache) | 2,6 | 4,6 | 3,4 | 5,3 |
 | POST /api/measurements | 8,8 | 18,6 | 10,5 | 31,3 |
 
-**Perbandingan kapasitas staging dan production?**
-
-| | Staging (laptop) | Production (STB) |
-|---|---|---|
-| S (uji 1 pengguna) | 5,1 ms | 9,7 ms |
-| μ = 1/S | 196 request/detik | 103 request/detik |
-| Pengguna aktif maksimum (utilisasi 80%) | 1.568 | 826 |
-| Bila semua request mencatat pengukuran | sekitar 900 | sekitar 430 |
-
-STB sekitar 1,9 kali lebih lambat, jadi kapasitasnya turun menjadi sekitar 53% dari staging.
-Bacaan yang di-cache Nginx hanya bertambah sekitar 2 ms (termasuk waktu jaringan lokal), sedangkan
-`POST /api/measurements` paling melambat (8,8 menjadi 18,6 ms) karena menulis SQLite ke
-penyimpanan STB dan menghitung z-score dengan CPU STB. Pada 10 pengguna, median measurements tetap
-15 ms, tetapi p95 naik ke 89,7 ms: sebagian kecil penulisan harus menunggu, kemungkinan karena
-SQLite hanya mengizinkan satu penulis sekaligus dan CPU STB dibagi dengan KatalogKu.
-
-Di STB, model lebih cocok dengan kenyataan: pada 10 pengguna (27,4 request/detik) model M/M/1
-memperkirakan utilisasi 27% dan waktu respons sekitar 13 ms, hasil uji 14,4 ms. Angka 826 sedikit
-pesimis karena S production sudah termasuk waktu jaringan dari laptop ke STB. Untuk aplikasi
-pemantauan tumbuh kembang anak, ratusan pengguna aktif bersamaan sudah lebih dari cukup.
+Pada 10 pengguna, median measurements tetap 15 ms, tetapi p95 naik ke 89,7 ms: sebagian kecil
+penulisan harus menunggu, kemungkinan karena SQLite hanya mengizinkan satu penulis sekaligus dan
+CPU STB dibagi dengan KatalogKu.
 
 **Kenapa pada uji 50 pengguna tidak ada 429?**
 Saat uji dari jaringan lokal, setiap pengguna virtual diberi IP berbeda lewat header
@@ -242,13 +260,42 @@ Saat uji dari jaringan lokal, setiap pengguna virtual diberi IP berbeda lewat he
 
 ---
 
-## 7. Keterbatasan yang diakui
+## 7. Data fasilitas dan perubahan data
+
+**Dari mana data fasilitas kesehatan?**
+Ada 12 fasilitas asli di Bandung (puskesmas, rumah sakit, dan klinik tumbuh kembang), disimpan di
+`recommendation-service/data/facilities.json` dan dimasukkan ke database lewat migrasi. Koordinat
+ke-12 fasilitas diambil dari Google Maps (Desember 2026), dan jadwal 11 fasilitas sudah terisi
+(jadwal UPT Puskesmas Ibrahim Adjie sudah ada sebelumnya). RSKIA Kota Bandung sekarang bernama
+RSUD Bandung Kiwari; di data tertulis "RSUD Bandung Kiwari (dulu RSKIA Kota Bandung)" dengan
+alamat Jl. Raya Kopo No.311, supaya pengguna yang mengenal nama lama tetap menemukannya.
+
+**Bagaimana menambah atau mengubah data tanpa merusak data lama?**
+Setiap perubahan dibuat sebagai migrasi PocketBase baru; migrasi lama tidak pernah diubah karena
+sudah tercatat jalan di database. Setiap migrasi punya fungsi down untuk mengembalikan nilai
+sebelumnya. Migrasi mencari dulu semua record yang mau diubah, dan kalau ada satu yang tidak
+cocok, seluruh migrasi dibatalkan sehingga tidak ada data yang terisi sebagian.
+
+---
+
+## 8. Model bisnis
+
+**Siapa yang membayar kalau orang tua gratis?**
+Orang tua tetap gratis. Yang membayar adalah mitra yang memakai API melebihi batas gratis, dan
+instansi kesehatan yang membutuhkan data agregat tanpa identitas anak. Dasar teknisnya sudah ada:
+token (tanpa token dibalas 401) menunjukkan siapa pemakainya, dan pembatas request (429) menjadi
+dasar untuk membedakan paket dan menghitung pemakaian.
+
+---
+
+## 9. Keterbatasan yang diakui
 
 - Satu STB tanpa cadangan perangkat keras. Kalau STB mati, API mati. Data aman karena ada backup
   yang disalin ke laptop, dan stack bisa dipasang ulang di mesin lain dengan `deploy.sh`.
 - SQLite cocok untuk skala kecil sampai menengah. Kalau penggunanya ribuan, perlu database server
   dan lebih dari satu instance.
-- Koordinat ke-12 fasilitas sudah terisi (contoh: UPTD Puskesmas Dago -6.8760346, 107.6185684),
+- Koordinat ke-12 fasilitas sudah terisi dari Google Maps, Desember 2026 (contoh: UPTD Puskesmas
+  Dago -6.8760346, 107.6185684),
   dan aplikasi memakainya untuk membuka lokasi fasilitas di Google Maps. Fitur "terdekat dari
   lokasi saya" belum ada, karena aplikasi belum membaca lokasi HP dan belum menghitung jarak.
 - Gateway hanya mengecek header `Authorization` ada atau tidak. Request dengan token palsu atau
