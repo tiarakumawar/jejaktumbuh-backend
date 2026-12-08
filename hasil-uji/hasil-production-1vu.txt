@@ -1,0 +1,9 @@
+
+== Uji beban JejakTumbuh: 1 pengguna, 60s, http://192.168.1.100:8081/api ==
+articles       rata-rata      5.9 ms   median      4.9 ms   p95      7.6 ms
+facilities     rata-rata      4.6 ms   median      4.1 ms   p95      6.4 ms
+measurements   rata-rata     18.6 ms   median     14.6 ms   p95     27.6 ms
+total request  180 (2.91 request/detik)
+ditolak 429    0
+gagal lain     0.00 %
+ringkasan disimpan di hasil-uji/hasil-production-1vu.json

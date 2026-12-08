@@ -2,8 +2,9 @@
 
 Catatan jawaban singkat untuk pertanyaan yang mungkin muncul saat presentasi. Angka di sini
 diambil dari uji di staging (WSL2 di laptop) tanggal 8 Desember 2026, commit `2e8423b`. **Semua
-uji (curl dan uji beban) dijalankan setelah cache gateway dan pengecekan 401 aktif.** Hasil
-lengkapnya ada di folder `hasil-uji/`.
+uji (curl dan uji beban) dijalankan setelah cache gateway dan pengecekan 401 aktif.** Uji beban
+production di STB (1 dan 10 pengguna, lewat jaringan lokal) dijalankan di hari yang sama, lihat
+bagian 6. Hasil lengkapnya ada di folder `hasil-uji/`.
 
 ---
 
@@ -186,13 +187,53 @@ pengukuran, S mendekati 8,8 ms (waktu `POST /api/measurements`) dan kapasitasnya
 sekitar 900 pengguna aktif.
 
 **Apakah angka 1.568 itu berlaku di STB?**
-Tidak bisa langsung. Uji dilakukan ke `localhost` di laptop, jadi tidak ada waktu jaringan dan
-CPU laptop lebih kuat dari STB. Angka staging adalah batas atas. Uji di STB (maksimal 10 pengguna
-karena STB juga menjalankan KatalogKu) akan memberi S yang lebih besar, sehingga kapasitasnya
-lebih kecil. Di sisi lain, model c = 1 cenderung pesimis: pada uji 50 pengguna server benar-benar
-melayani 142 request/detik dengan rata-rata 5,4 ms, padahal model memperkirakan sekitar 19 ms
-pada beban itu (utilisasi 73%). Penyebabnya, PocketBase melayani request secara paralel dan beban terbagi ke dua
-service.
+Tidak. Uji staging dilakukan ke `localhost` di laptop, jadi tidak ada waktu jaringan dan CPU
+laptop lebih kuat dari STB. Angka staging adalah batas atas. Uji di STB memberi S = 9,7 ms,
+sehingga kapasitas production sekitar **826 pengguna aktif**, kira-kira setengah dari staging
+(lihat pertanyaan berikutnya). Di staging, model c = 1 cenderung pesimis: pada uji 50 pengguna
+server benar-benar melayani 142 request/detik dengan rata-rata 5,4 ms, padahal model
+memperkirakan sekitar 19 ms pada beban itu (utilisasi 73%). Penyebabnya, PocketBase melayani
+request secara paralel dan beban terbagi ke dua service.
+
+**Bagaimana hasil uji beban di production (STB)?**
+Uji dijalankan dari laptop lewat jaringan lokal ke `http://192.168.1.100:8081/api`, bukan lewat
+`jejaktumbuh.stei.fun`, supaya tidak memakai kuota internet dan tidak tercampur waktu jaringan
+Cloudflare. Hanya 1 dan 10 pengguna, masing-masing 60 detik, karena STB juga menjalankan
+KatalogKu.
+
+| Pengguna | Request | Request/detik | Rata-rata (ms) | p95 terburuk (ms) | 429 | Gagal |
+|---|---|---|---|---|---|---|
+| 1 | 180 | 2,91 | 9,7 | 27,6 | 0 | 0% |
+| 10 | 1.746 | 27,43 | 14,4 | 89,7 | 0 | 0% |
+
+Keduanya lulus batas (gagal < 1%, p95 < 2 detik). Rata-rata per endpoint (ms):
+
+| Endpoint | Staging 1 | Production 1 | Staging 10 | Production 10 |
+|---|---|---|---|---|
+| GET /api/articles (di-cache) | 3,8 | 5,9 | 4,1 | 6,5 |
+| GET /api/facilities (di-cache) | 2,6 | 4,6 | 3,4 | 5,3 |
+| POST /api/measurements | 8,8 | 18,6 | 10,5 | 31,3 |
+
+**Perbandingan kapasitas staging dan production?**
+
+| | Staging (laptop) | Production (STB) |
+|---|---|---|
+| S (uji 1 pengguna) | 5,1 ms | 9,7 ms |
+| μ = 1/S | 196 request/detik | 103 request/detik |
+| Pengguna aktif maksimum (utilisasi 80%) | 1.568 | 826 |
+| Bila semua request mencatat pengukuran | sekitar 900 | sekitar 430 |
+
+STB sekitar 1,9 kali lebih lambat, jadi kapasitasnya turun menjadi sekitar 53% dari staging.
+Bacaan yang di-cache Nginx hanya bertambah sekitar 2 ms (termasuk waktu jaringan lokal), sedangkan
+`POST /api/measurements` paling melambat (8,8 menjadi 18,6 ms) karena menulis SQLite ke
+penyimpanan STB dan menghitung z-score dengan CPU STB. Pada 10 pengguna, median measurements tetap
+15 ms, tetapi p95 naik ke 89,7 ms: sebagian kecil penulisan harus menunggu, kemungkinan karena
+SQLite hanya mengizinkan satu penulis sekaligus dan CPU STB dibagi dengan KatalogKu.
+
+Di STB, model lebih cocok dengan kenyataan: pada 10 pengguna (27,4 request/detik) model M/M/1
+memperkirakan utilisasi 27% dan waktu respons sekitar 13 ms, hasil uji 14,4 ms. Angka 826 sedikit
+pesimis karena S production sudah termasuk waktu jaringan dari laptop ke STB. Untuk aplikasi
+pemantauan tumbuh kembang anak, ratusan pengguna aktif bersamaan sudah lebih dari cukup.
 
 **Kenapa pada uji 50 pengguna tidak ada 429?**
 Saat uji dari jaringan lokal, setiap pengguna virtual diberi IP berbeda lewat header
