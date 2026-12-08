@@ -1,9 +1,9 @@
 # JejakTumbuh API: Microservice Pemantauan Tumbuh Kembang Anak
 
 Backend sistem **JejakTumbuh** (Tugas Besar TST x PAWM 2026, tema Health & Wellbeing).
-Membantu orang tua mencatat berat dan tinggi badan anak, mendapatkan status gizi otomatis
-berdasarkan standar WHO, serta menemukan fasilitas kesehatan dan artikel terkait gizi,
-tumbuh kembang, dan kesehatan gigi anak.
+Membantu orang tua mencatat berat dan tinggi badan anak **usia 0 sampai 18 tahun**, mendapatkan
+status gizi otomatis berdasarkan standar WHO dan Permenkes RI No. 2 Tahun 2020, serta menemukan
+fasilitas kesehatan dan artikel terkait gizi, tumbuh kembang, dan kesehatan gigi anak.
 
 - **URL publik:** `https://jejaktumbuh.stei.fun/api`
 - **Dokumentasi interaktif (Swagger):** https://jejaktumbuh.stei.fun/api/docs/
@@ -24,7 +24,7 @@ tumbuh kembang, dan kesehatan gigi anak.
  gateway (Nginx)
    |
    |-- /api/auth, /api/children, /api/measurements
-   |       --> growth-service (PocketBase + hook z-score)
+   |       --> growth-service (PocketBase + hook perhitungan status gizi)
    |           --> SQLite di volume growth_data
    |
    '-- /api/facilities, /api/articles
@@ -39,32 +39,115 @@ tumbuh kembang, dan kesehatan gigi anak.
 | gateway | Nginx, satu pintu masuk `/api/...` | 64 MB, 0,25 CPU |
 | tunnel | Cloudflare Tunnel | 64 MB, 0,25 CPU |
 
-Setiap service punya database sendiri (database per service). Status gizi dihitung di
-growth-service dengan metode LMS dari WHO Child Growth Standards (0 sampai 60 bulan) dan
-kategori Permenkes RI No. 2 Tahun 2020.
+Setiap service punya database sendiri (database per service).
+
+## Rentang usia dan cara menghitung status gizi
+
+JejakTumbuh menerima anak usia **0 sampai 228 bulan** (di bawah 19 tahun). Usia dihitung dalam
+bulan penuh: selisih hari antara tanggal lahir dan tanggal pengukuran dibagi 30,4375 lalu
+dibulatkan ke bawah. Setiap pengukuran masuk ke salah satu dari dua kelompok (`kelompok_usia`):
+
+| | Balita (`balita`) | Anak dan remaja (`anak_remaja`) |
+|---|---|---|
+| Usia | 0-60 bulan | 61-228 bulan |
+| Tabel acuan | WHO Child Growth Standards 2006 | WHO Growth Reference 2007 (5-19 tahun) |
+| Indikator utama | BB/U dan TB/U | IMT/U dan TB/U |
+| Indikator tambahan | IMT (angka saja, tanpa status) | BB/U, hanya sampai 120 bulan (10 tahun) |
+
+**Rumus.** Z-score dihitung dengan metode LMS WHO:
+`z = ((X / M)^L - 1) / (L * S)`, atau `z = ln(X / M) / S` bila L = 0, dengan X = berat, tinggi,
+atau IMT dan L, M, S dari tabel sesuai usia dan jenis kelamin. Untuk indikator berbasis berat
+(BB/U dan IMT/U), nilai di luar ±3 SD dihitung dengan penyesuaian WHO (restricted application of
+the LMS method), sesuai dokumen perhitungan resmi WHO. IMT = berat (kg) / tinggi (m)².
+
+**Kategori** mengikuti Permenkes RI No. 2 Tahun 2020, Lampiran bagian B:
+
+| Indeks | Kategori (z-score) |
+|---|---|
+| BB/U | berat badan sangat kurang (< -3), berat badan kurang (-3 s.d. < -2), berat badan normal (-2 s.d. +1), risiko berat badan lebih (> +1) |
+| TB/U | sangat pendek (< -3), pendek (-3 s.d. < -2), normal (-2 s.d. +3), tinggi (> +3) |
+| IMT/U (5-18 tahun) | gizi buruk (< -3), gizi kurang (-3 s.d. < -2), gizi baik (-2 s.d. +1), gizi lebih (+1 s.d. +2), obesitas (> +2) |
+
+> **Keputusan tim:** Permenkes 2/2020 hanya menetapkan kategori BB/U dan TB/U untuk usia
+> 0-60 bulan. Agar hasil tetap lengkap, z-score TB/U (61-228 bulan) dan BB/U (61-120 bulan)
+> dihitung dari tabel WHO 2007 dan statusnya memakai ambang batas yang sama dengan kategori
+> balita di atas. Ini keputusan tim JejakTumbuh, bukan ketentuan Permenkes.
+
+`perlu_periksa` bernilai `true` bila ada satu saja status di luar kategori normal (berat badan
+normal, normal, gizi baik).
+
+Indikator yang tidak berlaku untuk usia tertentu disimpan dengan status teks kosong `""` dan
+z-score `0` (PocketBase menyimpan angka kosong sebagai 0). Contoh: `status_imt_u` kosong untuk
+balita, `status_bb_u` kosong untuk usia di atas 120 bulan.
 
 ## Daftar endpoint
+
+Semua endpoint daftar memakai format PocketBase `{ page, perPage, totalItems, totalPages, items }`.
 
 | Method | Endpoint | Login | Keterangan |
 |---|---|---|---|
 | GET | `/api/health` | - | cek gateway |
-| GET | `/api/articles` | - | daftar artikel; filter: `?filter=category='gigi'` (gizi, tumbuh_kembang, gigi) |
+| GET | `/api/articles` | - | daftar artikel |
 | GET | `/api/articles/:id` | - | detail artikel |
-| GET | `/api/facilities` | - | daftar fasilitas; filter: `?filter=type='puskesmas'` |
+| GET | `/api/facilities` | - | daftar fasilitas |
 | GET | `/api/facilities/:id` | - | detail fasilitas |
 | POST | `/api/auth/records` | - | daftar akun `{ name, email, password, passwordConfirm }` |
 | POST | `/api/auth/auth-with-password` | - | login `{ identity, password }` → `{ token, record }` |
+| POST | `/api/auth/auth-refresh` | Bearer | perpanjang token |
 | GET | `/api/children` | Bearer | daftar anak milik akun yang login |
 | POST | `/api/children` | Bearer | `{ name, birth_date, sex: "L" atau "P" }` |
-| PATCH / DELETE | `/api/children/:id` | Bearer | ubah atau hapus profil anak sendiri |
-| GET | `/api/measurements?filter=child='ID'` | Bearer | riwayat pengukuran anak |
-| POST | `/api/measurements` | Bearer | `{ child, measured_at, weight_kg, height_cm }` → hasil berisi `age_months`, `z_bb_u`, `z_tb_u`, `status_bb_u`, `status_tb_u`, `perlu_periksa` |
+| GET / PATCH / DELETE | `/api/children/:id` | Bearer | lihat, ubah, atau hapus profil anak sendiri |
+| GET | `/api/measurements` | Bearer | riwayat pengukuran anak milik akun |
+| POST | `/api/measurements` | Bearer | `{ child, measured_at, weight_kg, height_cm }` → hasil penilaian |
+| GET / PATCH / DELETE | `/api/measurements/:id` | Bearer | lihat, ubah (status dihitung ulang), atau hapus |
+
+### Contoh filter
+
+Parameter `filter` memakai sintaks PocketBase. Di luar Swagger, nilainya perlu di-URL-encode.
+
+| Tujuan | Contoh |
+|---|---|
+| Artikel per kategori (`gizi`, `tumbuh_kembang`, `gigi`) | `/api/articles?filter=category='gigi'` |
+| Fasilitas per jenis (`posyandu`, `puskesmas`, `klinik_tumbuh_kembang`, `dokter_gigi_anak`, `rumah_sakit`) | `/api/facilities?filter=type='puskesmas'` |
+| Fasilitas per kota | `/api/facilities?filter=city='Bandung'` |
+| Gabungan | `/api/facilities?filter=city='Bandung' && type='rumah_sakit'` |
+| Pengukuran satu anak, terbaru dulu | `/api/measurements?filter=child='ID_ANAK'&sort=-measured_at` |
+| Pengukuran per kelompok usia | `/api/measurements?filter=kelompok_usia='anak_remaja'` |
 
 **Hak akses:** artikel dan fasilitas boleh dibaca siapa saja, tetapi hanya admin yang bisa
-menambah. Profil anak dan pengukuran hanya bisa dilihat dan diubah oleh orang tua pemiliknya.
+menambah atau mengubah (klien publik mendapat `403`). Profil anak dan pengukuran hanya bisa
+dilihat dan diubah oleh orang tua pemiliknya. Tanpa token, `GET /api/children` mengembalikan
+daftar kosong, bukan `401`.
 
-**Validasi:** berat 1 sampai 50 kg, tinggi 40 sampai 150 cm, tanggal pengukuran tidak boleh di
-masa depan atau sebelum tanggal lahir. Pelanggaran dibalas `400 Bad Request`.
+**Validasi:**
+- Berat badan 1 sampai 150 kg.
+- Tinggi badan wajib angka lebih dari 0 cm, tanpa batas atas (keputusan tim).
+- Tanggal pengukuran tidak boleh di masa depan atau sebelum tanggal lahir.
+- Usia anak pada tanggal pengukuran 0 sampai 228 bulan; tanggal lahir saat membuat atau
+  mengubah profil anak juga dicek dengan aturan yang sama.
+
+Pelanggaran dibalas `400` dengan pesan berbahasa Indonesia di field `message`.
+
+### Format error
+
+```json
+{ "status": 400, "message": "Berat badan harus antara 1 dan 150 kg.", "data": {} }
+```
+
+| Kode | Kapan | Contoh `message` |
+|---|---|---|
+| 400 | validasi JejakTumbuh gagal | `Tinggi badan harus berupa angka lebih dari 0 cm.` |
+| 400 | login salah | `Failed to authenticate.` |
+| 400 | email sudah terdaftar | `Failed to create record.` (rincian di `data.email`) |
+| 401 | token tidak ada atau tidak valid (`/auth/auth-refresh`) | `The request requires valid record authorization token.` |
+| 403 | menambah artikel atau fasilitas tanpa hak admin | `Only superusers can perform this action.` |
+| 404 | data tidak ada atau bukan milik akun ini | `The requested resource wasn't found.` |
+
+Pesan bawaan PocketBase berbahasa Inggris; pesan validasi JejakTumbuh berbahasa Indonesia.
+
+**CORS:** semua origin diizinkan (`Access-Control-Allow-Origin: *`), termasuk preflight `OPTIONS`.
+Endpoint PocketBase mengirim header ini sendiri; respons dari Nginx (`/api/health`, `/api/docs/`,
+dan 404) diberi header yang sama di `gateway/nginx.conf`.
 
 ## Cara mendapatkan akses
 
@@ -73,11 +156,13 @@ masa depan atau sebelum tanggal lahir. Pelanggaran dibalas `400 Bad Request`.
    lewat `POST /api/auth/auth-with-password`. Hasil login berisi `token`.
 3. Kirim token di header setiap request: `Authorization: Bearer <token>`.
 
-Akun demo untuk pengujian:
+Akun demo untuk pengujian (dibuat oleh migrasi `1796600100_akun_demo.js`):
 
-| Email | Password |
-|---|---|
-| demo@jejaktumbuh.id | demo12345 |
+| Email | Password | Isi |
+|---|---|---|
+| demo@jejaktumbuh.id | demo12345 | Raka (balita, lahir 1 Nov 2024) dan Salsa (8 tahun, lahir 15 Agu 2018), masing-masing dengan riwayat pengukuran |
+
+Nama dan angka pengukuran akun demo adalah data contoh, bukan data anak sungguhan.
 
 ## Contoh request
 
@@ -90,23 +175,30 @@ curl -X POST https://jejaktumbuh.stei.fun/api/auth/auth-with-password \
 # Tambah pengukuran
 curl -X POST https://jejaktumbuh.stei.fun/api/measurements \
   -H "Authorization: Bearer TOKEN" -H "Content-Type: application/json" \
-  -d '{"child":"ID_ANAK","measured_at":"2026-11-01 00:00:00.000Z","weight_kg":9.2,"height_cm":80.5}'
+  -d '{"child":"ID_ANAK","measured_at":"2026-12-01 00:00:00.000Z","weight_kg":23.6,"height_cm":126}'
 ```
 
-Contoh hasil `POST /api/measurements` (status gizi dihitung otomatis oleh server):
+Contoh hasil untuk balita 23 bulan (laki-laki, 9,2 kg, 80,5 cm):
 
 ```json
 {
-  "child": "t7dc90rjr6f0u5c",
-  "measured_at": "2026-11-01 00:00:00.000Z",
-  "weight_kg": 9.2,
-  "height_cm": 80.5,
-  "age_months": 23,
-  "z_bb_u": -2.3,
-  "z_tb_u": -2.15,
-  "status_bb_u": "berat badan kurang",
-  "status_tb_u": "pendek",
+  "age_months": 23, "kelompok_usia": "balita",
+  "z_bb_u": -2.3, "status_bb_u": "berat badan kurang",
+  "z_tb_u": -2.15, "status_tb_u": "pendek",
+  "imt": 14.2, "z_imt_u": 0, "status_imt_u": "",
   "perlu_periksa": true
+}
+```
+
+Contoh hasil untuk anak 99 bulan (perempuan, 23,6 kg, 126 cm):
+
+```json
+{
+  "age_months": 99, "kelompok_usia": "anak_remaja",
+  "z_bb_u": -0.55, "status_bb_u": "berat badan normal",
+  "z_tb_u": -0.34, "status_tb_u": "normal",
+  "imt": 14.87, "z_imt_u": -0.54, "status_imt_u": "gizi baik",
+  "perlu_periksa": false
 }
 ```
 
@@ -114,16 +206,44 @@ Contoh lengkap semua endpoint ada di `api.http` (ekstensi VS Code REST Client), 
 bisa dicoba langsung dari browser di https://jejaktumbuh.stei.fun/api/docs/ (spesifikasi OpenAPI:
 `gateway/docs/openapi.yaml`).
 
+## Sumber data
+
+| Data | Sumber |
+|---|---|
+| Tabel LMS 0-60 bulan (`who_lms.js`) | WHO Child Growth Standards 2006, diambil dari paket Python pygrowup (salinan tabel resmi WHO) |
+| Tabel LMS 61-228 bulan (`who_lms_5_19.js`) | WHO Growth Reference 2007, file expanded tables (.xlsx) yang diunduh dari situs WHO, https://www.who.int/tools/growth-reference-data-for-5to19-years |
+| Kategori status gizi | Permenkes RI No. 2 Tahun 2020 tentang Standar Antropometri Anak, https://www.peraturan.go.id/files/bn7-2020.pdf |
+| Isi artikel | Setiap artikel mencantumkan sumbernya di field `source` (Permenkes 2/2020, Permenkes 41/2014 tentang Pedoman Gizi Seimbang, fact sheet dan pedoman WHO, serta pedoman American Academy of Pediatric Dentistry) |
+| Fasilitas kesehatan | 12 fasilitas di Kota Bandung yang dikumpulkan tim (`recommendation-service/data/facilities.json`). Koordinat belum diisi (bernilai 0). Jadwal dan nomor telepon dapat berubah, jadi sebaiknya dikonfirmasi ke fasilitas |
+
+Perhitungan diuji dengan contoh dari dokumen perhitungan WHO dan nilai kolom SD tabel WHO:
+
+```bash
+node --test growth-service/tests/growth.test.js
+```
+
 ## Menjalankan
 
 ```bash
 git clone https://github.com/tiarakumawar/jejaktumbuh-backend.git
 cd jejaktumbuh-backend
-cp .env.example .env              # isi TUNNEL_TOKEN
-docker compose up -d --build      # koleksi dan data contoh dibuat otomatis
-docker compose --profile tunnel up -d
-docker compose ps
+cp .env.example .env                          # isi TUNNEL_TOKEN
+docker compose --profile tunnel up -d --build # koleksi, akun demo, artikel, dan fasilitas dibuat otomatis
+docker compose --profile tunnel ps
 ```
+
+Service `tunnel` hanya ikut berjalan bila memakai `--profile tunnel`. Tanpa flag itu, API hanya bisa
+diakses dari jaringan lokal (`http://IP_SERVER:8081/api`).
+
+Memperbarui server setelah ada perubahan di GitHub:
+
+```bash
+git pull
+docker compose --profile tunnel up -d --build
+docker compose logs --tail=80 growth-service recommendation-service
+```
+
+Migrasi baru di `pb_migrations/` dijalankan otomatis saat container PocketBase dinyalakan ulang.
 
 Akun admin dashboard (opsional, hanya dari jaringan lokal):
 
@@ -132,5 +252,4 @@ docker compose exec growth-service pocketbase superuser upsert admin@jejaktumbuh
 docker compose exec recommendation-service pocketbase superuser upsert admin@jejaktumbuh.id PasswordKuat123 --dir=/pb_data
 ```
 
-> Data fasilitas kesehatan adalah data contoh (fiktif) untuk pengujian.
 > Jangan commit `.env` atau `TUNNEL_TOKEN` ke GitHub.

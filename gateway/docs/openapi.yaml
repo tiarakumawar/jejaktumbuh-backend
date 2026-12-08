@@ -1,21 +1,34 @@
 openapi: 3.0.3
 info:
   title: JejakTumbuh API
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    API publik JejakTumbuh untuk pemantauan tumbuh kembang anak (Tugas Besar TST x PAWM 2026,
-    tema Health & Wellbeing).
+    API publik JejakTumbuh untuk pemantauan tumbuh kembang anak usia **0 sampai 18 tahun**
+    (0-228 bulan). Tugas Besar TST x PAWM 2026, tema Health & Wellbeing.
 
     - **growth-service**: akun orang tua, profil anak, pengukuran berat dan tinggi badan, serta
-      status gizi yang dihitung otomatis berdasarkan WHO Child Growth Standards dan
-      Permenkes RI No. 2 Tahun 2020 (usia 0 sampai 60 bulan).
-    - **recommendation-service**: daftar fasilitas kesehatan anak dan artikel gizi,
-      tumbuh kembang, serta kesehatan gigi anak.
+      status gizi yang dihitung otomatis oleh server.
+      - Balita (0-60 bulan): BB/U dan TB/U, WHO Child Growth Standards 2006.
+      - Anak dan remaja (61-228 bulan): IMT/U dan TB/U (ditambah BB/U sampai 120 bulan),
+        WHO Growth Reference 2007.
+      - Kategori status mengikuti Permenkes RI No. 2 Tahun 2020 (lihat README).
+    - **recommendation-service**: fasilitas kesehatan anak di Bandung dan artikel gizi,
+      tumbuh kembang, serta kesehatan gigi anak beserta sumbernya.
 
     **Cara login:** panggil `POST /auth/auth-with-password`, salin nilai `token`, lalu klik tombol
     **Authorize** dan tempel token tersebut. Akun demo: `demo@jejaktumbuh.id` / `demo12345`.
 
-    Data fasilitas kesehatan adalah data contoh (fiktif) untuk pengujian.
+    **Format daftar:** semua endpoint daftar (`GET` tanpa id) dibungkus format PocketBase
+    `{ page, perPage, totalItems, totalPages, items }`.
+
+    **Filter:** parameter `filter` memakai sintaks PocketBase, misalnya `type='puskesmas'`,
+    `city='Bandung' && type='rumah_sakit'`, atau `title~'gigi'` (mengandung kata).
+    Nilai harus di-URL-encode bila dipanggil di luar Swagger.
+
+    **Pesan error:** pesan dari validasi JejakTumbuh berbahasa Indonesia. Pesan bawaan
+    PocketBase (misalnya login gagal atau data tidak ditemukan) berbahasa Inggris.
+
+    **CORS:** semua origin diizinkan (`Access-Control-Allow-Origin: *`).
   contact:
     name: Kelompok JejakTumbuh
     url: https://github.com/tiarakumawar/jejaktumbuh-backend
@@ -25,9 +38,9 @@ servers:
 tags:
   - name: Umum
   - name: Artikel
-    description: recommendation-service, publik
+    description: recommendation-service, publik, hanya baca
   - name: Fasilitas
-    description: recommendation-service, publik
+    description: recommendation-service, publik, hanya baca
   - name: Akun
     description: growth-service
   - name: Anak
@@ -45,7 +58,11 @@ paths:
           description: Gateway berjalan
           content:
             application/json:
-              example: { service: jejaktumbuh, gateway: ok }
+              schema:
+                type: object
+                properties:
+                  service: { type: string, example: jejaktumbuh }
+                  gateway: { type: string, example: ok }
 
   /articles:
     get:
@@ -57,9 +74,14 @@ paths:
         - $ref: '#/components/parameters/sort'
         - name: filter
           in: query
-          description: "Filter PocketBase. Contoh: `category='gigi'` (pilihan: gizi, tumbuh_kembang, gigi)"
+          description: |
+            Filter PocketBase. Field `category`: `gizi`, `tumbuh_kembang`, atau `gigi`.
           schema: { type: string }
-          example: category='gigi'
+          examples:
+            semua: { summary: Tanpa filter, value: '' }
+            gigi: { summary: Kategori gigi, value: "category='gigi'" }
+            gizi: { summary: Kategori gizi, value: "category='gizi'" }
+            kata: { summary: Judul mengandung kata "stunting", value: "title~'stunting'" }
       responses:
         '200':
           description: Daftar artikel
@@ -73,6 +95,12 @@ paths:
                       items:
                         type: array
                         items: { $ref: '#/components/schemas/Article' }
+    post:
+      tags: [Artikel]
+      summary: Tambah data (khusus admin)
+      description: Klien publik tidak bisa menambah data. Data dikelola admin lewat dashboard PocketBase atau migrasi.
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
   /articles/{id}:
     get:
       tags: [Artikel]
@@ -96,9 +124,16 @@ paths:
         - $ref: '#/components/parameters/sort'
         - name: filter
           in: query
-          description: "Filter PocketBase. Contoh: `type='puskesmas'` (pilihan: posyandu, puskesmas, klinik_tumbuh_kembang, dokter_gigi_anak, rumah_sakit)"
+          description: |
+            Filter PocketBase. Field `type`: `posyandu`, `puskesmas`, `klinik_tumbuh_kembang`,
+            `dokter_gigi_anak`, `rumah_sakit`. Field `city`, misalnya `Bandung`.
           schema: { type: string }
-          example: type='puskesmas'
+          examples:
+            semua: { summary: Tanpa filter, value: '' }
+            puskesmas: { summary: Puskesmas saja, value: "type='puskesmas'" }
+            gigi: { summary: Dokter gigi anak, value: "type='dokter_gigi_anak'" }
+            kota: { summary: Semua fasilitas di Bandung, value: "city='Bandung'" }
+            gabungan: { summary: Rumah sakit di Bandung, value: "city='Bandung' && type='rumah_sakit'" }
       responses:
         '200':
           description: Daftar fasilitas
@@ -112,6 +147,12 @@ paths:
                       items:
                         type: array
                         items: { $ref: '#/components/schemas/Facility' }
+    post:
+      tags: [Fasilitas]
+      summary: Tambah data (khusus admin)
+      description: Klien publik tidak bisa menambah data. Data dikelola admin lewat dashboard PocketBase atau migrasi.
+      responses:
+        '403': { $ref: '#/components/responses/Forbidden' }
   /facilities/{id}:
     get:
       tags: [Fasilitas]
@@ -147,7 +188,16 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400':
+          description: Data tidak valid, misalnya email sudah terdaftar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                status: 400
+                message: Failed to create record.
+                data:
+                  email: { code: validation_not_unique, message: Value must be unique. }
   /auth/auth-with-password:
     post:
       tags: [Akun]
@@ -160,41 +210,52 @@ paths:
               type: object
               required: [identity, password]
               properties:
-                identity: { type: string, example: demo@jejaktumbuh.id }
+                identity: { type: string, description: Email akun, example: demo@jejaktumbuh.id }
                 password: { type: string, example: demo12345 }
       responses:
         '200':
           description: Login berhasil
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  token: { type: string, description: Kirim di header Authorization sebagai Bearer token }
-                  record: { $ref: '#/components/schemas/User' }
+              schema: { $ref: '#/components/schemas/AuthResponse' }
         '400':
-          description: Email atau password salah
+          description: Email atau kata sandi salah
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 400, message: Failed to authenticate., data: {} }
   /auth/auth-refresh:
     post:
       tags: [Akun]
       summary: Perpanjang token
       security: [{ bearerAuth: [] }]
       responses:
-        '200': { description: Token baru }
+        '200':
+          description: Token baru
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
 
   /children:
     get:
       tags: [Anak]
       summary: Daftar profil anak milik akun yang login
+      description: Tanpa token, hasilnya daftar kosong (bukan 401), karena data disaring per pemilik.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/page'
         - $ref: '#/components/parameters/perPage'
         - $ref: '#/components/parameters/sort'
+        - name: filter
+          in: query
+          schema: { type: string }
+          examples:
+            semua: { summary: Tanpa filter, value: '' }
+            laki: { summary: Anak laki-laki, value: "sex='L'" }
       responses:
         '200':
-          description: Daftar anak (kosong bila tanpa token)
+          description: Daftar anak
           content:
             application/json:
               schema:
@@ -208,26 +269,39 @@ paths:
     post:
       tags: [Anak]
       summary: Tambah profil anak
-      description: Pemilik (`parent`) diisi otomatis dari token.
+      description: |
+        Pemilik (`parent`) diisi otomatis dari token. Tanggal lahir tidak boleh di masa depan dan
+        usia anak hari ini harus 0 sampai 228 bulan.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [name, birth_date, sex]
-              properties:
-                name: { type: string, example: Raka }
-                birth_date: { type: string, example: '2024-11-01 00:00:00.000Z' }
-                sex: { type: string, enum: [L, P] }
+            schema: { $ref: '#/components/schemas/ChildInput' }
+            examples:
+              balita: { summary: Balita, value: { name: Raka, birth_date: '2024-11-01 00:00:00.000Z', sex: L } }
+              sekolah: { summary: Anak usia sekolah, value: { name: Salsa, birth_date: '2018-08-15 00:00:00.000Z', sex: P } }
       responses:
         '200':
           description: Profil anak dibuat
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Child' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400':
+          description: Data tidak valid, atau request tanpa token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                terlaluTua:
+                  summary: Usia di luar 0-228 bulan
+                  value: { status: 400, message: 'JejakTumbuh hanya untuk anak usia 0 sampai 228 bulan (di bawah 19 tahun). Usia anak ini 240 bulan.', data: {} }
+                masaDepan:
+                  summary: Tanggal lahir di masa depan
+                  value: { status: 400, message: Tanggal lahir tidak boleh di masa depan., data: {} }
+                tanpaToken:
+                  summary: Tanpa token
+                  value: { status: 400, message: Failed to create record., data: {} }
   /children/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:
@@ -244,6 +318,7 @@ paths:
     patch:
       tags: [Anak]
       summary: Ubah profil anak
+      description: Bila `birth_date` diubah, aturan usia 0-228 bulan diperiksa ulang.
       security: [{ bearerAuth: [] }]
       requestBody:
         content:
@@ -251,18 +326,23 @@ paths:
             schema:
               type: object
               properties:
-                name: { type: string }
-                birth_date: { type: string }
+                name: { type: string, example: Raka Pratama }
+                birth_date: { type: string, example: '2024-11-01 00:00:00.000Z' }
                 sex: { type: string, enum: [L, P] }
       responses:
-        '200': { description: Profil diperbarui }
+        '200':
+          description: Profil diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Child' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
     delete:
       tags: [Anak]
       summary: Hapus profil anak beserta riwayat pengukurannya
       security: [{ bearerAuth: [] }]
       responses:
-        '204': { description: Terhapus }
+        '204': { description: 'Terhapus, tanpa isi' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /measurements:
@@ -279,8 +359,14 @@ paths:
           example: -measured_at
         - name: filter
           in: query
-          description: "Contoh: `child='ID_ANAK'`"
+          description: Field yang sering dipakai `child`, `kelompok_usia` (`balita` / `anak_remaja`), `perlu_periksa`.
           schema: { type: string }
+          examples:
+            semua: { summary: Tanpa filter, value: '' }
+            anak: { summary: Pengukuran satu anak, value: "child='t7dc90rjr6f0u5c'" }
+            balita: { summary: Hanya kelompok balita, value: "kelompok_usia='balita'" }
+            remaja: { summary: Hanya kelompok anak dan remaja, value: "kelompok_usia='anak_remaja'" }
+            periksa: { summary: Yang disarankan periksa, value: 'perlu_periksa=true' }
       responses:
         '200':
           description: Daftar pengukuran
@@ -298,28 +384,78 @@ paths:
       tags: [Pengukuran]
       summary: Tambah pengukuran (status gizi dihitung otomatis)
       description: |
-        Validasi server: berat 1 sampai 50 kg, tinggi 40 sampai 150 cm, tanggal tidak di masa depan
-        dan tidak sebelum tanggal lahir. Bila `measured_at` kosong, dipakai tanggal hari ini.
+        Validasi server: berat 1 sampai 150 kg; tinggi wajib angka lebih dari 0 cm (tanpa batas atas);
+        tanggal tidak di masa depan dan tidak sebelum tanggal lahir; usia anak pada tanggal
+        pengukuran 0 sampai 228 bulan. Bila `measured_at` kosong, dipakai waktu sekarang.
+        Field hasil (`age_months`, `kelompok_usia`, z-score, status, `imt`, `perlu_periksa`)
+        diisi server, nilai yang dikirim klien diabaikan.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [child, weight_kg, height_cm]
-              properties:
-                child: { type: string, description: ID profil anak, example: t7dc90rjr6f0u5c }
-                measured_at: { type: string, example: '2026-11-01 00:00:00.000Z' }
-                weight_kg: { type: number, example: 9.2 }
-                height_cm: { type: number, example: 80.5 }
+            schema: { $ref: '#/components/schemas/MeasurementInput' }
+            examples:
+              balita: { summary: Balita 23 bulan, value: { child: t7dc90rjr6f0u5c, measured_at: '2026-11-01 00:00:00.000Z', weight_kg: 9.2, height_cm: 80.5 } }
+              sekolah: { summary: Anak 8 tahun, value: { child: ID_ANAK, measured_at: '2026-12-01 00:00:00.000Z', weight_kg: 23.6, height_cm: 126 } }
       responses:
         '200':
           description: Pengukuran tersimpan beserta hasil penilaian
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Measurement' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+              examples:
+                balita:
+                  summary: Balita (BB/U dan TB/U)
+                  value:
+                    id: abc123def456ghi
+                    collectionName: measurements
+                    child: t7dc90rjr6f0u5c
+                    measured_at: '2026-11-01 00:00:00.000Z'
+                    weight_kg: 9.2
+                    height_cm: 80.5
+                    age_months: 23
+                    kelompok_usia: balita
+                    z_bb_u: -2.3
+                    status_bb_u: berat badan kurang
+                    z_tb_u: -2.15
+                    status_tb_u: pendek
+                    imt: 14.2
+                    z_imt_u: 0
+                    status_imt_u: ''
+                    perlu_periksa: true
+                sekolah:
+                  summary: Anak 8 tahun (IMT/U, TB/U, BB/U)
+                  value:
+                    id: jkl789mno012pqr
+                    collectionName: measurements
+                    child: ID_ANAK
+                    measured_at: '2026-12-01 00:00:00.000Z'
+                    weight_kg: 23.6
+                    height_cm: 126
+                    age_months: 99
+                    kelompok_usia: anak_remaja
+                    z_bb_u: -0.55
+                    status_bb_u: berat badan normal
+                    z_tb_u: -0.34
+                    status_tb_u: normal
+                    imt: 14.87
+                    z_imt_u: -0.54
+                    status_imt_u: gizi baik
+                    perlu_periksa: false
+        '400':
+          description: Data tidak valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                berat: { summary: Berat di luar batas, value: { status: 400, message: Berat badan harus antara 1 dan 150 kg., data: {} } }
+                tinggi: { summary: Tinggi 0 atau kosong, value: { status: 400, message: Tinggi badan harus berupa angka lebih dari 0 cm., data: {} } }
+                usia:
+                  summary: Usia di luar 0-228 bulan
+                  value: { status: 400, message: 'Usia anak saat pengukuran harus 0 sampai 228 bulan (di bawah 19 tahun), sedangkan usia anak pada tanggal pengukuran ini 240 bulan.', data: {} }
+                tanggal: { summary: Tanggal di masa depan, value: { status: 400, message: Tanggal pengukuran tidak boleh di masa depan., data: {} } }
+                anak: { summary: Anak tidak ditemukan, value: { status: 400, message: Data anak tidak ditemukan., data: {} } }
   /measurements/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:
@@ -333,12 +469,33 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Measurement' }
         '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Pengukuran]
+      summary: Ubah pengukuran (status gizi dihitung ulang)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                measured_at: { type: string }
+                weight_kg: { type: number }
+                height_cm: { type: number }
+      responses:
+        '200':
+          description: Pengukuran diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Measurement' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
     delete:
       tags: [Pengukuran]
       summary: Hapus pengukuran
       security: [{ bearerAuth: [] }]
       responses:
-        '204': { description: Terhapus }
+        '204': { description: 'Terhapus, tanpa isi' }
         '404': { $ref: '#/components/responses/NotFound' }
 
 components:
@@ -356,90 +513,160 @@ components:
     page:
       name: page
       in: query
-      schema: { type: integer, default: 1 }
+      schema: { type: integer, default: 1, minimum: 1 }
     perPage:
       name: perPage
       in: query
-      schema: { type: integer, default: 30 }
+      schema: { type: integer, default: 30, maximum: 1000 }
     sort:
       name: sort
       in: query
-      description: "Nama field, awali `-` untuk urutan menurun. Contoh: `-created`"
+      description: "Nama field, awali `-` untuk urutan menurun. Contoh: `-created`, `name`"
       schema: { type: string }
   responses:
     BadRequest:
       description: Data tidak valid
       content:
         application/json:
-          example: { status: 400, message: Berat badan harus antara 1 dan 50 kg., data: {} }
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 400, message: Tanggal lahir tidak boleh di masa depan., data: {} }
     Unauthorized:
       description: Token tidak ada atau tidak valid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 401, message: The request requires valid record authorization token., data: {} }
+    Forbidden:
+      description: Tidak punya hak, misalnya menambah artikel atau fasilitas (khusus admin)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 403, message: Only superusers can perform this action., data: {} }
     NotFound:
       description: Data tidak ditemukan atau bukan milik akun ini
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 404, message: The requested resource wasn't found., data: {} }
   schemas:
+    Error:
+      type: object
+      properties:
+        status: { type: integer, example: 400 }
+        message: { type: string, example: Berat badan harus antara 1 dan 150 kg. }
+        data:
+          type: object
+          description: Rincian error per field (kosong bila error berasal dari validasi JejakTumbuh)
+          additionalProperties:
+            type: object
+            properties:
+              code: { type: string }
+              message: { type: string }
     ListMeta:
       type: object
+      description: Pembungkus daftar PocketBase; data ada di `items`
       properties:
         page: { type: integer, example: 1 }
         perPage: { type: integer, example: 30 }
-        totalItems: { type: integer, example: 6 }
+        totalItems: { type: integer, example: 12 }
         totalPages: { type: integer, example: 1 }
-    Article:
+    Record:
       type: object
       properties:
         id: { type: string, example: cozuk9uvc7isrb4 }
-        title: { type: string, example: Kenapa Anak Perlu Ditimbang dan Diukur Setiap Bulan }
-        category: { type: string, enum: [gizi, tumbuh_kembang, gigi] }
-        summary: { type: string }
-        content: { type: string }
-        source: { type: string, example: 'WHO Child Growth Standards; Permenkes RI No. 2 Tahun 2020' }
-        created: { type: string }
-        updated: { type: string }
+        collectionId: { type: string }
+        collectionName: { type: string }
+        created: { type: string, example: '2026-12-07 08:00:00.000Z' }
+        updated: { type: string, example: '2026-12-07 08:00:00.000Z' }
+    Article:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - type: object
+          properties:
+            title: { type: string, example: Kenapa Anak Perlu Ditimbang dan Diukur Secara Rutin }
+            category: { type: string, enum: [gizi, tumbuh_kembang, gigi], example: tumbuh_kembang }
+            summary: { type: string }
+            content: { type: string }
+            source:
+              type: string
+              description: Satu atau beberapa sumber "judul dokumen, link", dipisah titik koma
+              example: 'Permenkes RI No. 2 Tahun 2020 tentang Standar Antropometri Anak, https://www.peraturan.go.id/files/bn7-2020.pdf; WHO Child Growth Standards, https://www.who.int/tools/child-growth-standards'
     Facility:
-      type: object
-      properties:
-        id: { type: string }
-        name: { type: string, example: Puskesmas Contoh Coblong }
-        type: { type: string, enum: [posyandu, puskesmas, klinik_tumbuh_kembang, dokter_gigi_anak, rumah_sakit] }
-        address: { type: string }
-        city: { type: string, example: Bandung }
-        latitude: { type: number, example: -6.889 }
-        longitude: { type: number, example: 107.614 }
-        services: { type: string }
-        schedule: { type: string }
-        phone: { type: string }
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - type: object
+          properties:
+            name: { type: string, example: UPTD Puskesmas Dago }
+            type: { type: string, enum: [posyandu, puskesmas, klinik_tumbuh_kembang, dokter_gigi_anak, rumah_sakit], example: puskesmas }
+            address: { type: string, example: 'Jl. Ir. H. Juanda No.360, Dago, Kec. Coblong' }
+            city: { type: string, example: Bandung }
+            latitude: { type: number, description: 0 bila koordinat belum diisi, example: 0 }
+            longitude: { type: number, description: 0 bila koordinat belum diisi, example: 0 }
+            services: { type: string, example: 'Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi' }
+            schedule: { type: string, description: Boleh kosong, example: '' }
+            phone: { type: string, description: Boleh kosong, example: 0812-2112-9536 }
     User:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - type: object
+          properties:
+            name: { type: string, example: Demo Orang Tua }
+            email: { type: string, example: demo@jejaktumbuh.id }
+            verified: { type: boolean }
+    AuthResponse:
       type: object
       properties:
-        id: { type: string }
-        name: { type: string }
-        email: { type: string }
-        verified: { type: boolean }
-    Child:
+        token: { type: string, description: Kirim di header Authorization sebagai Bearer token }
+        record: { $ref: '#/components/schemas/User' }
+    ChildInput:
       type: object
+      required: [name, birth_date, sex]
       properties:
-        id: { type: string, example: t7dc90rjr6f0u5c }
-        parent: { type: string, description: ID akun orang tua }
         name: { type: string, example: Raka }
-        birth_date: { type: string, example: '2024-11-01 00:00:00.000Z' }
-        sex: { type: string, enum: [L, P] }
-    Measurement:
+        birth_date: { type: string, description: 'Format "YYYY-MM-DD 00:00:00.000Z"', example: '2024-11-01 00:00:00.000Z' }
+        sex: { type: string, enum: [L, P], description: 'L = laki-laki, P = perempuan' }
+    Child:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - $ref: '#/components/schemas/ChildInput'
+        - type: object
+          properties:
+            parent: { type: string, description: ID akun orang tua (diisi otomatis) }
+    MeasurementInput:
       type: object
+      required: [child, weight_kg, height_cm]
       properties:
-        id: { type: string }
-        child: { type: string }
+        child: { type: string, description: ID profil anak, example: t7dc90rjr6f0u5c }
         measured_at: { type: string, example: '2026-11-01 00:00:00.000Z' }
-        weight_kg: { type: number, example: 9.2 }
-        height_cm: { type: number, example: 80.5 }
-        age_months: { type: integer, example: 23 }
-        z_bb_u: { type: number, description: z-score berat badan menurut umur, example: -2.3 }
-        z_tb_u: { type: number, description: z-score tinggi badan menurut umur, example: -2.15 }
-        status_bb_u:
-          type: string
-          enum: [berat badan sangat kurang, berat badan kurang, berat badan normal, risiko berat badan lebih]
-          example: berat badan kurang
-        status_tb_u:
-          type: string
-          enum: [sangat pendek, pendek, normal, tinggi]
-          example: pendek
-        perlu_periksa: { type: boolean, description: true bila disarankan pemeriksaan ke posyandu atau puskesmas, example: true }
+        weight_kg: { type: number, minimum: 1, maximum: 150, example: 9.2 }
+        height_cm: { type: number, description: 'Lebih dari 0, tanpa batas atas', example: 80.5 }
+    Measurement:
+      description: |
+        PocketBase menyimpan angka kosong sebagai 0. Indikator yang tidak dihitung untuk usia
+        tersebut bernilai z-score 0 dengan status teks kosong `""`. Jadi periksa status, bukan angkanya.
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - $ref: '#/components/schemas/MeasurementInput'
+        - type: object
+          properties:
+            age_months: { type: integer, description: 'Usia saat pengukuran dalam bulan penuh (hari / 30,4375)', example: 23 }
+            kelompok_usia:
+              type: string
+              enum: [balita, anak_remaja]
+              description: balita = 0-60 bulan, anak_remaja = 61-228 bulan
+            z_bb_u: { type: number, description: z-score BB/U (0-120 bulan), example: -2.3 }
+            status_bb_u:
+              type: string
+              enum: ['', berat badan sangat kurang, berat badan kurang, berat badan normal, risiko berat badan lebih]
+              description: Kosong untuk usia di atas 120 bulan
+            z_tb_u: { type: number, description: z-score TB/U (semua usia), example: -2.15 }
+            status_tb_u:
+              type: string
+              enum: [sangat pendek, pendek, normal, tinggi]
+            imt: { type: number, description: 'Indeks massa tubuh, kg/m² (semua usia)', example: 14.2 }
+            z_imt_u: { type: number, description: z-score IMT/U (hanya anak_remaja), example: 0 }
+            status_imt_u:
+              type: string
+              enum: ['', gizi buruk, gizi kurang, gizi baik, gizi lebih, obesitas]
+              description: Kosong untuk balita
+            perlu_periksa: { type: boolean, description: true bila ada status di luar kategori normal, example: true }

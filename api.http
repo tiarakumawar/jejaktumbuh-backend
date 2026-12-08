@@ -24,6 +24,18 @@ GET {{baseUrl}}/facilities
 ### Cari puskesmas saja
 GET {{baseUrl}}/facilities?filter=type='puskesmas'
 
+### Rumah sakit di Bandung (filter gabungan)
+GET {{baseUrl}}/facilities?filter=city='Bandung' && type='rumah_sakit'
+
+### Uji hak akses: menambah artikel tanpa hak admin (harus 403)
+POST {{baseUrl}}/articles
+Content-Type: application/json
+
+{ "title": "coba" }
+
+### Uji 404: artikel yang tidak ada
+GET {{baseUrl}}/articles/tidakada123456
+
 ### Daftar akun orang tua
 POST {{baseUrl}}/auth/records
 Content-Type: application/json
@@ -77,15 +89,41 @@ Content-Type: application/json
 GET {{baseUrl}}/measurements?filter=child='{{childId}}'&sort=-measured_at
 Authorization: Bearer {{token}}
 
-### Uji validasi: berat tidak masuk akal (harus ditolak 400)
+### Pengukuran kelompok anak dan remaja saja (61-228 bulan)
+GET {{baseUrl}}/measurements?filter=kelompok_usia='anak_remaja'
+Authorization: Bearer {{token}}
+
+### Uji validasi: berat di atas 150 kg (harus ditolak 400)
 POST {{baseUrl}}/measurements
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
   "child": "{{childId}}",
-  "weight_kg": 80,
+  "weight_kg": 200,
   "height_cm": 80
+}
+
+### Uji validasi: tinggi 0 (harus ditolak 400). Tinggi tidak punya batas atas.
+POST {{baseUrl}}/measurements
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "child": "{{childId}}",
+  "weight_kg": 10,
+  "height_cm": 0
+}
+
+### Uji validasi: anak lebih dari 18 tahun (harus ditolak 400)
+POST {{baseUrl}}/children
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Terlalu Tua",
+  "birth_date": "2005-01-01 00:00:00.000Z",
+  "sex": "P"
 }
 
 ### Uji hak akses: tanpa token (hasilnya daftar kosong)
