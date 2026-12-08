@@ -12,6 +12,7 @@
 #   SIMPAN=7          jumlah cadangan terbaru yang disimpan, sisanya dihapus
 #   FOLDER=backups    folder tujuan
 #   YA=1              lewati konfirmasi saat pulihkan (hati-hati)
+#   VERSI=a1b2c3d     commit di nama file (bawaan: HEAD). deploy.sh mengisinya dengan versi terpasang
 #
 # Selama pengemasan (beberapa detik), kedua PocketBase di-pause supaya tidak ada tulisan baru
 # ke SQLite. Request yang datang saat itu hanya tertunda, tidak gagal. Hasilnya setara dengan
@@ -61,7 +62,8 @@ buat() {
   mkdir -p "$FOLDER"
 
   local commit nama
-  commit="$(git rev-parse --short HEAD 2>/dev/null || echo tanpa-git)"
+  # VERSI diisi deploy.sh dengan versi yang sedang berjalan (bisa beda dengan HEAD setelah git pull)
+  commit="${VERSI:-$(git rev-parse --short HEAD 2>/dev/null || echo tanpa-git)}"
   nama="${PROYEK}-$(date +%Y%m%d-%H%M%S)-${commit}.tar.gz"
 
   local jalan=()

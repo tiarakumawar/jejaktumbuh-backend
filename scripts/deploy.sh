@@ -95,7 +95,36 @@ if [ "$TIER" = production ]; then
   fi
 fi
 
-VERSI_LAMA="$(git rev-parse --short HEAD)"
+# Versi yang sedang berjalan. Jangan pakai HEAD begitu saja: kalau "git pull" sudah dijalankan
+# manual sebelum skrip ini, HEAD sudah menunjuk versi baru padahal container masih versi lama.
+#   1. Ada riwayat: versi terakhir yang berhasil di-deploy.
+#   2. Belum ada riwayat (deploy pertama dengan skrip ini, misalnya di STB): commit HEAD pada saat
+#      container gateway terakhir dibuat, dicari di reflog. Setiap deploy membuat ulang gateway,
+#      jadi waktu pembuatannya sama dengan waktu deploy terakhir.
+#   3. Kalau keduanya tidak ada (instalasi pertama), HEAD.
+versi_terpasang() {
+  if [ -s "$RIWAYAT" ]; then
+    awk 'END { print $3 }' "$RIWAYAT"
+    return
+  fi
+  local id dibuat hasil=""
+  id="$(docker compose ps -q gateway 2>/dev/null | head -n1 || true)"
+  if [ -n "$id" ]; then
+    dibuat="$(date -d "$(docker inspect -f '{{.Created}}' "$id" 2>/dev/null)" +%s 2>/dev/null || true)"
+    if [ -n "$dibuat" ]; then
+      # Format reflog: "<commit> HEAD@{<detik unix>}", terbaru di atas
+      hasil="$(git reflog --date=unix --format='%h %gd' |
+        awk -v t="$dibuat" '{ w = $2; gsub(/^.*@\{|\}$/, "", w); if (w + 0 <= t + 0) { print $1; exit } }')"
+    fi
+  fi
+  if [ -n "$hasil" ]; then
+    git rev-parse --short "$hasil"
+  else
+    git rev-parse --short HEAD
+  fi
+}
+VERSI_LAMA="$(versi_terpasang)"
+echo "Versi terpasang sekarang: $VERSI_LAMA"
 
 langkah "1. Cadangkan database (sebelum kode dan container diganti)"
 CADANGAN="-"
@@ -104,10 +133,20 @@ if [ "$LEWATI_BACKUP" = 1 ]; then
 elif [ ! -f scripts/backup.sh ]; then
   echo "scripts/backup.sh belum ada di versi ini, cadangan dilewati."
 elif docker volume inspect "${PROYEK}_growth_data" >/dev/null 2>&1; then
-  bash scripts/backup.sh
+  # Nama cadangan memakai versi yang sedang berjalan, bukan HEAD
+  VERSI="$VERSI_LAMA" bash scripts/backup.sh
   CADANGAN="$(find backups -maxdepth 1 -name "${PROYEK}-*.tar.gz" | sort | tail -n1)"
 else
   echo "Belum ada database (deploy pertama), tidak ada yang dicadangkan."
+fi
+
+# Riwayat masih kosong tetapi sudah ada versi yang berjalan: catat dulu sebagai titik awal,
+# supaya "rollback" tanpa argumen setelah deploy ini bisa kembali ke versi tersebut.
+if [ ! -s "$RIWAYAT" ] && [ -n "$(docker compose ps -q gateway 2>/dev/null || true)" ]; then
+  mkdir -p .deploy
+  printf '%s %s %s %s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" awal "$VERSI_LAMA" "$CADANGAN" \
+    "$(git log -1 --format='%s' "$VERSI_LAMA")" >>"$RIWAYAT"
+  echo "Riwayat dimulai dengan versi yang sedang berjalan: $VERSI_LAMA"
 fi
 
 if [ "$AKSI" = rollback ]; then
