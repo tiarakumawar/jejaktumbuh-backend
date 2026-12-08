@@ -11,8 +11,8 @@ jobs:
     name: Tes perhitungan status gizi (growth.js)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - name: Jalankan tes Node
@@ -22,7 +22,7 @@ jobs:
     name: Cek docker compose, Nginx, dan skrip deploy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: docker compose config (tanpa tunnel, seperti di VM staging)
         run: docker compose config --quiet
