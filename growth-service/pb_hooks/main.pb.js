@@ -20,7 +20,7 @@ onRecordUpdateRequest((e) => {
 // supaya orang tua tidak bisa membuat profil atas nama akun lain.
 // Tanggal lahir dicek: tidak di masa depan dan usia anak maksimal 228 bulan.
 onRecordCreateRequest((e) => {
-  if (e.auth && e.auth.collection().name === "users") {
+  if (e.auth?.collection().name === "users") {
     e.record.set("parent", e.auth.id);
   }
   const { cekAnak } = require(`${__hooks}/handler.js`);

@@ -86,12 +86,17 @@ function hitungImt(weightKg, heightCm) {
 
 // ---- Validasi (mengembalikan pesan error, atau null kalau valid) ----
 
-function validasiUkuran(weightKg, heightCm) {
+function validasiUkuran(beratMasuk, tinggiMasuk) {
+  // Nilai bisa datang sebagai string (misalnya "86"). Number() mengubahnya dengan aturan yang sama
+  // seperti operator perbandingan dan isFinite() global sebelumnya, jadi perilakunya tidak berubah.
+  const weightKg = Number(beratMasuk);
+  const heightCm = Number(tinggiMasuk);
   if (!(weightKg >= BATAS.BERAT_MIN && weightKg <= BATAS.BERAT_MAKS)) {
     return `Berat badan harus antara ${BATAS.BERAT_MIN} dan ${BATAS.BERAT_MAKS} kg.`;
   }
   // Tinggi badan tidak dibatasi (keputusan tim), cukup angka lebih dari 0 agar IMT bisa dihitung
-  if (!(heightCm > 0) || !isFinite(heightCm)) {
+  // NaN dan Infinity ditolak oleh Number.isFinite, nilai 0 atau negatif oleh heightCm <= 0
+  if (!Number.isFinite(heightCm) || heightCm <= 0) {
     return "Tinggi badan harus berupa angka lebih dari 0 cm.";
   }
   return null;
@@ -107,7 +112,7 @@ function validasiUsia(ageMonths) {
 
 // Tanggal lahir anak tidak boleh di masa depan dan usia anak hari ini maksimal 228 bulan
 function validasiTanggalLahir(birthDate, now) {
-  if (isNaN(birthDate.getTime())) return "Tanggal lahir tidak valid.";
+  if (Number.isNaN(birthDate.getTime())) return "Tanggal lahir tidak valid.";
   if (birthDate.getTime() > now.getTime() + 86400000) {
     return "Tanggal lahir tidak boleh di masa depan.";
   }
@@ -124,7 +129,9 @@ function validasiTanggalLahir(birthDate, now) {
 // sex: "L" atau "P". Mengembalikan semua field hasil; field yang tidak berlaku
 // untuk kelompok usia tersebut bernilai null (angka) atau "" (status).
 // Kalau usia di luar 0-228 bulan, supported = false.
-function assess(sex, birthDate, measuredAt, weightKg, heightCm) {
+function assess(sex, birthDate, measuredAt, beratMasuk, tinggiMasuk) {
+  const weightKg = Number(beratMasuk);
+  const heightCm = Number(tinggiMasuk);
   const age = ageInMonths(birthDate, measuredAt);
   if (age < 0 || age > BATAS.USIA_MAKS) return { age_months: age, supported: false };
   const round = (n) => Math.round(n * 100) / 100 + 0;
@@ -167,7 +174,7 @@ function assess(sex, birthDate, measuredAt, weightKg, heightCm) {
   }
 
   hasil.perlu_periksa = [hasil.status_bb_u, hasil.status_tb_u, hasil.status_imt_u]
-    .some((st) => STATUS_NORMAL.indexOf(st) === -1);
+    .some((st) => !STATUS_NORMAL.includes(st));
   return hasil;
 }
 

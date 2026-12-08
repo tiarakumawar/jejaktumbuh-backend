@@ -176,6 +176,19 @@ test("validasi berat menyebut batasnya, tinggi tidak dibatasi", () => {
   assert.match(g.validasiUkuran(NaN, 100), /antara 1 dan 150 kg/);
 });
 
+test("berat dan tinggi berbentuk string tetap divalidasi dan dihitung sama seperti angka", () => {
+  const lahir = new Date("2024-11-01T00:00:00Z");
+  const ukur = new Date("2026-11-01T00:00:00Z");
+  assert.equal(g.validasiUkuran("11.2", "86"), null);
+  assert.deepEqual(g.assess("L", lahir, ukur, "11.2", "86"), g.assess("L", lahir, ukur, 11.2, 86));
+  assert.equal(g.assess("L", lahir, ukur, "11.2", "86").imt, 15.14); // 11,2 / 0,86^2
+  // String yang bukan angka, kosong, atau tak hingga tetap ditolak seperti sebelumnya
+  assert.match(g.validasiUkuran("abc", "86"), /antara 1 dan 150 kg/);
+  assert.match(g.validasiUkuran("11.2", "abc"), /lebih dari 0 cm/);
+  assert.match(g.validasiUkuran("11.2", ""), /lebih dari 0 cm/);
+  assert.match(g.validasiUkuran("11.2", Infinity), /lebih dari 0 cm/);
+});
+
 test("validasi tanggal lahir", () => {
   const now = new Date("2026-12-07T00:00:00Z");
   assert.equal(g.validasiTanggalLahir(new Date("2020-01-01T00:00:00Z"), now), null);
