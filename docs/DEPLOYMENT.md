@@ -201,16 +201,61 @@ Aturan production:
 ## Apa yang dilakukan deploy.sh
 
 ```
-bash scripts/deploy.sh staging|production
+bash scripts/deploy.sh staging|production [--restart]
   1. cadangkan database (scripts/backup.sh)          -> backups/jejaktumbuh-<waktu>-<commit>.tar.gz
   2. git pull --ff-only (kembali ke main dulu kalau sebelumnya rollback)
   3. docker compose config
-  4. docker compose up -d --build, buat ulang gateway, nginx -t, tag image dengan commit
+  4. docker compose up -d --build
+     restart PocketBase yang pb_migrations/pb_hooks-nya berubah (atau keduanya dengan --restart)
+     tunggu kedua PocketBase sehat; kalau tidak sehat -> GAGAL, gateway lama dibiarkan
+     buat ulang gateway, nginx -t, tag image dengan commit
   5. tunggu health, articles, dan measurements membalas 200 (maks. 120 detik)
-  6. tampilkan hasil cek, 7. docker compose ps
+  6. tampilkan hasil cek (dan log error/migrasi service yang di-restart), 7. docker compose ps
   -> kalau berhasil, versi dicatat di .deploy/riwayat-<tier>.log
-  -> kalau gagal, ditampilkan perintah rollback dan nama file cadangan
+  -> kalau gagal, ditampilkan perintah rollback, nama file cadangan, dan cara membatalkan data
 ```
+
+### Restart PocketBase saat migrasi atau hook berubah
+
+PocketBase menjalankan migrasi baru hanya saat menyala. Hook dan migrasi dipasang dari folder repo,
+bukan dari image, jadi setelah `git pull` image biasanya tidak berubah dan `docker compose up -d`
+tidak me-restart container PocketBase. Akibatnya migrasi baru tidak jalan. Ini terjadi di STB.
+(Di staging WSL kebetulan tidak terlihat, karena di sana setiap build menghasilkan ID image baru
+sehingga container selalu dibuat ulang.)
+
+Karena itu `deploy.sh` membandingkan commit yang terpasang dengan commit baru:
+
+```bash
+git diff --name-only <versi-terpasang> <versi-baru> -- growth-service/pb_migrations growth-service/pb_hooks
+git diff --name-only <versi-terpasang> <versi-baru> -- recommendation-service/pb_migrations recommendation-service/pb_hooks
+```
+
+Hanya service yang foldernya berubah yang di-restart, setelah cadangan dibuat. Outputnya contohnya:
+
+```
+Perubahan migrasi/hook (640aa2d -> 7c1d2e3):
+  growth-service: tidak di-restart (pb_migrations dan pb_hooks tidak berubah)
+  recommendation-service: RESTART, berubah: recommendation-service/pb_migrations/1796600600_jadwal_fasilitas.js
+```
+
+Versi terpasang diambil dari riwayat deploy. Kode yang ada di folder saat skrip mulai juga ikut
+dibandingkan, supaya `git pull` manual sebelum deploy, atau rollback setelah deploy gagal, tetap
+terdeteksi.
+
+Memaksa restart kedua PocketBase walaupun tidak ada perubahan (misalnya setelah mengubah data di
+`recommendation-service/data/` yang dibaca migrasi, atau untuk memastikan semua migrasi sudah jalan):
+
+```bash
+bash scripts/deploy.sh production --restart
+FORCE_RESTART=1 bash scripts/deploy.sh production     # sama saja
+```
+
+Setelah restart, `deploy.sh` menunggu kedua PocketBase sehat (dicek dari dalam container) dalam
+batas waktu yang sama (`BATAS_TUNGGU`, bawaan 120 detik), baru gateway dibuat ulang. Urutan ini
+penting: Nginx membaca alamat IP service hanya saat menyala. Kalau migrasi gagal, PocketBase tidak
+mau menyala; `deploy.sh` menampilkan baris log `failed to apply migration ...`, pesan GAGAL, dan
+perintah rollback, tanpa mengganti gateway yang masih jalan. Migrasi yang gagal dibatalkan PocketBase
+seluruhnya dan tidak tercatat.
 
 ### Tag versi
 
@@ -238,8 +283,13 @@ Rollback membuat cadangan dulu, memindahkan kode ke commit tujuan (detached HEAD
 langkah 3 sampai 7 yang sama. Hal yang perlu diingat:
 
 - Rollback hanya mengembalikan **kode**. Kalau versi baru sempat menjalankan migrasi yang mengubah
-  data atau struktur tabel, pulihkan juga cadangan yang dibuat sebelum deploy itu (kolom keempat
-  di riwayat): `bash scripts/backup.sh pulihkan backups/NAMA.tar.gz`.
+  data atau struktur tabel, batalkan migrasinya **sebelum** rollback (selagi file migrasinya masih
+  ada dan service masih jalan):
+  `docker compose exec SERVICE pocketbase migrate down 1 --dir=/pb_data --migrationsDir=/pb_migrations`,
+  atau pulihkan cadangan yang dibuat sebelum deploy itu (kolom keempat di riwayat):
+  `bash scripts/backup.sh pulihkan backups/NAMA.tar.gz`.
+- Service yang folder migrasi/hook-nya berbeda antara versi sekarang dan versi tujuan ikut
+  di-restart, sama seperti deploy biasa.
 - Setelah rollback, perbaiki atau revert commit yang bermasalah di `main` dulu. Deploy biasa
   berikutnya otomatis kembali ke `main` lalu `git pull`.
 - Kalau rollback ke commit yang lebih lama dari fitur rollback ini (sebelum `scripts/backup.sh`

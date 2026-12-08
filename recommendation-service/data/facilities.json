@@ -7,7 +7,7 @@
     "latitude": -6.8760346,
     "longitude": 107.6185684,
     "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
-    "schedule": "",
+    "schedule": "Senin-Kamis 07.30-11.00, Jumat-Sabtu 07.30-10.00",
     "phone": "0812-2112-9536"
   },
   {
@@ -18,7 +18,7 @@
     "latitude": -6.8896266,
     "longitude": 107.6168169,
     "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
-    "schedule": "",
+    "schedule": "Senin-Kamis 07.30-12.00, Jumat-Sabtu 07.30-11.00",
     "phone": ""
   },
   {
@@ -29,7 +29,7 @@
     "latitude": -6.8913811,
     "longitude": 107.6272665,
     "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
-    "schedule": "",
+    "schedule": "Senin-Kamis 08.00-12.00, Jumat-Sabtu 08.00-11.30",
     "phone": ""
   },
   {
@@ -40,7 +40,7 @@
     "latitude": -6.8970841,
     "longitude": 107.6072383,
     "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
-    "schedule": "",
+    "schedule": "Senin-Sabtu 07.30-11.00",
     "phone": "0857-7969-1319"
   },
   {
@@ -51,7 +51,7 @@
     "latitude": -6.8780228,
     "longitude": 107.6029988,
     "services": "Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi",
-    "schedule": "",
+    "schedule": "Senin-Sabtu 07.30-14.30",
     "phone": "(022) 64401158"
   },
   {
@@ -73,7 +73,7 @@
     "latitude": -6.8905118,
     "longitude": 107.6191411,
     "services": "Kedokteran gigi anak (pedodonsia), pemeriksaan dan perawatan gigi, ortodonti, IGD gigi",
-    "schedule": "",
+    "schedule": "Buka 24 jam",
     "phone": "(022) 2533044"
   },
   {
@@ -84,7 +84,7 @@
     "latitude": -6.8939955,
     "longitude": 107.6136797,
     "services": "Poli kesehatan anak, dokter gigi spesialis anak, pelayanan KIA, IGD",
-    "schedule": "IGD 24 jam",
+    "schedule": "IGD 24 jam, poliklinik sesuai jadwal dokter",
     "phone": "(022) 2552000"
   },
   {
@@ -95,7 +95,7 @@
     "latitude": -6.8967113,
     "longitude": 107.5986499,
     "services": "Rumah sakit rujukan nasional; poli kesehatan anak, tumbuh kembang anak, IGD",
-    "schedule": "",
+    "schedule": "IGD 24 jam, poliklinik sesuai jadwal dokter",
     "phone": "(022) 2551111"
   },
   {
@@ -106,7 +106,7 @@
     "latitude": -6.9061276,
     "longitude": 107.613634,
     "services": "Kesehatan anak, klinik tumbuh kembang, terapi wicara, terapi okupasi, skrining pertumbuhan, fisioterapi anak",
-    "schedule": "24 jam",
+    "schedule": "IGD 24 jam, poliklinik sesuai jadwal dokter",
     "phone": "(022) 4207770"
   },
   {
@@ -117,7 +117,7 @@
     "latitude": -6.9486735,
     "longitude": 107.6351416,
     "services": "Asesmen tumbuh kembang, terapi okupasi, terapi wicara, terapi sensori integrasi, fisioterapi anak, psikotes, konseling pola asuh",
-    "schedule": "",
+    "schedule": "Sesuai jadwal dokter (rumah sakit buka 24 jam)",
     "phone": "(022) 86023777"
   },
   {
@@ -128,7 +128,7 @@
     "latitude": -6.9434392,
     "longitude": 107.5916348,
     "services": "Rumah sakit khusus ibu dan anak milik Pemkot Bandung; poli anak, IGD",
-    "schedule": "",
+    "schedule": "IGD 24 jam, poliklinik sesuai jadwal dokter",
     "phone": "(022) 86037777"
   }
 ]

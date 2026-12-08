@@ -8,9 +8,14 @@
 #   bash scripts/deploy.sh staging rollback            # kembali ke versi sebelum yang sekarang
 #   bash scripts/deploy.sh production rollback a1b2c3d # kembali ke commit tertentu
 #   bash scripts/deploy.sh production riwayat          # lihat versi yang pernah di-deploy
+#   bash scripts/deploy.sh staging --restart           # paksa restart kedua PocketBase
+#                                                      # (sama dengan FORCE_RESTART=1)
 #
 # Setiap deploy:
 #   - membuat cadangan database dulu (scripts/backup.sh) sebelum container diganti;
+#   - me-restart PocketBase yang folder pb_migrations/pb_hooks-nya berubah sejak versi terpasang,
+#     karena "docker compose up -d" tidak me-restart container kalau image tidak berubah, padahal
+#     migrasi hanya dijalankan PocketBase saat menyala;
 #   - memberi tag commit pada image (contoh jejaktumbuh-growth-service:a1b2c3d);
 #   - mencatat versi yang berhasil di .deploy/riwayat-<tier>.log (dipakai rollback).
 #
@@ -29,18 +34,27 @@ set -euo pipefail
 # karena git pull / checkout di langkah 2 bisa mengganti file ini saat sedang berjalan.
 {
 
-TIER="${1:-}"
-AKSI="${2:-deploy}"
-TARGET="${3:-}"
+FORCE_RESTART="${FORCE_RESTART:-0}"           # 1 = restart kedua PocketBase walau tidak ada perubahan
+ARG=()
+for a in "$@"; do
+  case "$a" in
+    --restart) FORCE_RESTART=1 ;;
+    *)         ARG+=("$a") ;;
+  esac
+done
+TIER="${ARG[0]:-}"
+AKSI="${ARG[1]:-deploy}"
+TARGET="${ARG[2]:-}"
 PORT="${PORT:-8081}"                         # port gateway, sama dengan docker-compose.yml
 URL_PUBLIK="https://jejaktumbuh.stei.fun/api"
 BATAS_TUNGGU="${BATAS_TUNGGU:-120}"          # detik menunggu service siap
 CABANG="${CABANG:-main}"
 LEWATI_BACKUP="${LEWATI_BACKUP:-0}"          # 1 = jangan buat cadangan sebelum deploy
-PROYEK="jejaktumbuh"                         # sama dengan "name:" di docker-compose.yml
+PROYEK="${COMPOSE_PROJECT_NAME:-jejaktumbuh}" # sama dengan "name:" di docker-compose.yml
+export PROYEK                                # dipakai juga oleh scripts/backup.sh
 
 pemakaian() {
-  echo "Pemakaian: bash scripts/deploy.sh staging|production [rollback [COMMIT] | riwayat]" >&2
+  echo "Pemakaian: bash scripts/deploy.sh staging|production [rollback [COMMIT] | riwayat] [--restart]" >&2
   exit 1
 }
 
@@ -71,6 +85,13 @@ kode_http() {
 # PocketBase). Token palsu diteruskan ke PocketBase dan dibalas 200 dengan daftar kosong.
 cek_growth() {
   kode_http -H 'Authorization: Bearer cek-deploy' "$BASE/measurements?perPage=1"
+}
+
+# Cek recommendation-service: articles di-cache gateway dan salinan lama tetap disajikan kalau
+# PocketBase mati (use_stale). Request ber-Authorization melewati cache, jadi yang dicek benar-benar
+# PocketBase-nya. Token palsu tetap dibalas 200 karena articles publik.
+cek_rekomendasi() {
+  kode_http -H 'Authorization: Bearer cek-deploy' "$BASE/articles?perPage=1"
 }
 
 if [ "$AKSI" = riwayat ]; then
@@ -124,6 +145,9 @@ versi_terpasang() {
   fi
 }
 VERSI_LAMA="$(versi_terpasang)"
+# Kode yang ada di folder sekarang (bisa beda dengan VERSI_LAMA setelah git pull manual atau
+# deploy yang gagal). Dipakai di langkah 4 untuk mengecek perubahan migrasi/hook.
+HEAD_AWAL="$(git rev-parse --short HEAD)"
 echo "Versi terpasang sekarang: $VERSI_LAMA"
 
 langkah "1. Cadangkan database (sebelum kode dan container diganti)"
@@ -182,6 +206,113 @@ docker compose "${PROFIL[@]}" config --quiet
 
 langkah "4. Bangun dan nyalakan container"
 docker compose "${PROFIL[@]}" up -d --build
+
+# PocketBase hanya menjalankan migrasi (dan memuat hook) saat menyala, sedangkan "up -d" di atas
+# tidak me-restart container kalau image dan konfigurasi compose tidak berubah. Service yang folder
+# pb_migrations/pb_hooks-nya berubah di-restart di sini, setelah cadangan di langkah 1.
+# Dibandingkan dengan versi terpasang (riwayat) dan dengan kode di folder saat skrip mulai, supaya
+# git pull manual sebelum deploy, atau rollback setelah deploy gagal, tetap terdeteksi.
+echo
+if [ "$HEAD_AWAL" = "$VERSI_LAMA" ]; then
+  echo "Perubahan migrasi/hook ($VERSI_LAMA -> $VERSI):"
+else
+  echo "Perubahan migrasi/hook ($VERSI_LAMA dan $HEAD_AWAL -> $VERSI):"
+fi
+POCKETBASE=(growth-service recommendation-service)
+RESTART=()
+for svc in "${POCKETBASE[@]}"; do
+  alasan=""
+  if [ "$FORCE_RESTART" = 1 ]; then
+    alasan="dipaksa (FORCE_RESTART=1 atau --restart)"
+  else
+    berubah=""
+    for dari in "$VERSI_LAMA" "$HEAD_AWAL"; do
+      [ "$dari" = "$VERSI" ] && continue
+      if ! d="$(git diff --name-only "$dari" "$VERSI" -- "$svc/pb_migrations" "$svc/pb_hooks" 2>/dev/null)"; then
+        alasan="perubahan tidak bisa dicek (commit $dari tidak ditemukan), restart untuk amannya"
+        break
+      fi
+      berubah="$(printf '%s\n%s\n' "$berubah" "$d" | sed '/^$/d' | sort -u)"
+    done
+    if [ -z "$alasan" ] && [ -n "$berubah" ]; then
+      alasan="berubah: $(echo "$berubah" | paste -sd ' ' -)"
+    fi
+  fi
+  if [ -n "$alasan" ]; then
+    RESTART+=("$svc")
+    echo "  $svc: RESTART, $alasan"
+  else
+    echo "  $svc: tidak di-restart (pb_migrations dan pb_hooks tidak berubah)"
+  fi
+done
+MULAI_RESTART="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [ "${#RESTART[@]}" -gt 0 ]; then
+  docker compose "${PROFIL[@]}" restart "${RESTART[@]}"
+fi
+
+# Baris log penting (error/migrasi) sejak restart, dari service yang di-restart
+# (atau kedua PocketBase kalau tidak ada yang di-restart).
+tampilkan_log() {
+  local svc_log=("${RESTART[@]}")
+  [ "${#svc_log[@]}" -gt 0 ] || svc_log=("${POCKETBASE[@]}")
+  echo
+  echo "Log sejak restart (${svc_log[*]}), baris error/migrasi:"
+  local log_penting
+  log_penting="$(docker compose logs --no-color --since "$MULAI_RESTART" "${svc_log[@]}" 2>/dev/null |
+    grep -iE 'error|fail|panic|migrat' | tail -n 20 || true)"
+  echo "${log_penting:-  (tidak ada baris error)}"
+}
+
+laporkan_gagal() {
+  echo
+  echo "GAGAL: $1. Lihat log:" >&2
+  echo "  docker compose logs --tail=80 growth-service recommendation-service gateway" >&2
+  echo "Untuk kembali ke versi sebelumnya ($VERSI_LAMA):" >&2
+  echo "  bash scripts/deploy.sh $TIER rollback $VERSI_LAMA" >&2
+  if [ "$CADANGAN" != "-" ]; then
+    echo "Cadangan database sebelum deploy ini: $CADANGAN" >&2
+  fi
+  if [ "${#RESTART[@]}" -gt 0 ]; then
+    echo "Service yang di-restart di deploy ini: ${RESTART[*]}. Kalau ada migrasi yang gagal, pesannya" >&2
+    echo "ada di log di atas (migrasi yang gagal dibatalkan PocketBase dan tidak tercatat)." >&2
+  fi
+  echo "Catatan: rollback hanya mengembalikan KODE, bukan data. Migrasi yang sudah berhasil jalan" >&2
+  echo "tetap ada di database. Untuk membatalkan datanya, sebelum rollback (selagi file migrasinya" >&2
+  echo "masih ada dan service masih jalan):" >&2
+  echo "  docker compose exec SERVICE pocketbase migrate down 1 --dir=/pb_data --migrationsDir=/pb_migrations" >&2
+  echo "atau pulihkan cadangan: bash scripts/backup.sh pulihkan ${CADANGAN/#-/backups/NAMA.tar.gz}" >&2
+  exit 1
+}
+
+# Tunggu kedua PocketBase sehat sebelum gateway dibuat ulang. Nginx membaca alamat IP service hanya
+# saat menyala, jadi gateway harus dibuat ulang SETELAH restart. Kalau PocketBase gagal menyala
+# (misalnya migrasi error), gateway lama dibiarkan jalan dan deploy dihentikan dengan GAGAL.
+# Pengecekan dari dalam container (wget ada di image PocketBase), tidak lewat gateway.
+pb_sehat() {
+  docker compose exec -T "$1" wget -q -O /dev/null http://127.0.0.1:8090/api/health >/dev/null 2>&1
+}
+pb_siap=0
+for ((i = 0; i < BATAS_TUNGGU; i += 3)); do
+  semua=1
+  for svc in "${POCKETBASE[@]}"; do
+    pb_sehat "$svc" || semua=0
+  done
+  if [ "$semua" = 1 ]; then
+    pb_siap=1
+    break
+  fi
+  sleep 3
+done
+if [ "$pb_siap" -ne 1 ]; then
+  for svc in "${POCKETBASE[@]}"; do
+    if pb_sehat "$svc"; then echo "  $svc: sehat"; else echo "  $svc: TIDAK sehat"; fi
+  done
+  tampilkan_log
+  echo
+  docker compose "${PROFIL[@]}" ps
+  laporkan_gagal "PocketBase tidak sehat setelah ${BATAS_TUNGGU} detik (gateway tidak diganti)"
+fi
+
 # nginx.conf dipasang sebagai satu file. Setelah git pull, file itu diganti file baru sehingga
 # container lama masih membaca versi lama. Gateway dibuat ulang supaya konfigurasi baru terbaca.
 docker compose up -d --no-deps --force-recreate gateway
@@ -190,7 +321,7 @@ docker compose exec -T gateway nginx -t
 # Tag versi: image PocketBase diberi nama commit supaya terlihat versi mana yang terpasang
 # (docker image ls jejaktumbuh-*). Hook dan migrasi tidak ada di image (dipasang dari folder repo),
 # jadi yang menentukan versi aplikasi tetap commit git; tag ini sebagai penanda saja.
-for svc in growth-service recommendation-service; do
+for svc in "${POCKETBASE[@]}"; do
   docker tag "${PROYEK}-${svc}:latest" "${PROYEK}-${svc}:${VERSI}" 2>/dev/null || true
 done
 
@@ -199,7 +330,7 @@ BASE="http://localhost:${PORT}/api"
 siap=0
 for ((i = 0; i < BATAS_TUNGGU; i += 3)); do
   h=$(kode_http "$BASE/health")
-  a=$(kode_http "$BASE/articles?perPage=1")
+  a=$(cek_rekomendasi)
   m=$(cek_growth)
   if [ "$h" = 200 ] && [ "$a" = 200 ] && [ "$m" = 200 ]; then
     siap=1
@@ -210,26 +341,21 @@ done
 
 langkah "6. Cek /api/health"
 echo "health:       $(kode_http "$BASE/health")  $(curl -s -m 5 "$BASE/health" || true)"
-echo "articles:     $(kode_http "$BASE/articles?perPage=1")  (recommendation-service)"
+echo "articles:     $(cek_rekomendasi)  (recommendation-service, tanpa cache)"
 echo "measurements: $(cek_growth)  (growth-service)"
 echo "tanpa token:  $(kode_http "$BASE/measurements?perPage=1")  (harus 401 dari gateway)"
 if [ "$TIER" = production ]; then
   echo "publik:       $(kode_http "$URL_PUBLIK/health")  $URL_PUBLIK/health (lewat tunnel, bisa butuh beberapa detik)"
+fi
+if [ "${#RESTART[@]}" -gt 0 ]; then
+  tampilkan_log
 fi
 
 langkah "7. Status container"
 docker compose "${PROFIL[@]}" ps
 
 if [ "$siap" -ne 1 ]; then
-  echo
-  echo "GAGAL: service belum siap setelah ${BATAS_TUNGGU} detik. Lihat log:" >&2
-  echo "  docker compose logs --tail=80 growth-service recommendation-service gateway" >&2
-  echo "Untuk kembali ke versi sebelumnya ($VERSI_LAMA):" >&2
-  echo "  bash scripts/deploy.sh $TIER rollback $VERSI_LAMA" >&2
-  if [ "$CADANGAN" != "-" ]; then
-    echo "Cadangan database sebelum deploy ini: $CADANGAN" >&2
-  fi
-  exit 1
+  laporkan_gagal "service belum siap setelah ${BATAS_TUNGGU} detik"
 fi
 
 mkdir -p .deploy

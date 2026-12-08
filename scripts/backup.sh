@@ -25,7 +25,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-PROYEK="${PROYEK:-jejaktumbuh}"          # sama dengan "name:" di docker-compose.yml
+PROYEK="${PROYEK:-${COMPOSE_PROJECT_NAME:-jejaktumbuh}}"  # sama dengan "name:" di docker-compose.yml
 FOLDER="${FOLDER:-backups}"
 SIMPAN="${SIMPAN:-7}"
 PORT="${PORT:-8081}"

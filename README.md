@@ -289,8 +289,10 @@ diakses dari jaringan lokal (`http://IP_SERVER:8081/api`).
 
 Memperbarui server setelah ada perubahan di GitHub memakai `scripts/deploy.sh`. Urutannya sama
 untuk staging (WSL2 di laptop) dan STB: cadangkan database, `git pull`, cek file compose,
-`docker compose up -d --build`, buat ulang gateway supaya `nginx.conf` terbaru terbaca, `nginx -t`,
-tunggu sampai `/api/health`, artikel, dan pengukuran membalas 200, lalu catat versinya.
+`docker compose up -d --build`, restart PocketBase yang folder `pb_migrations`/`pb_hooks`-nya
+berubah (supaya migrasi baru dijalankan), tunggu PocketBase sehat, buat ulang gateway supaya
+`nginx.conf` terbaru terbaca, `nginx -t`, tunggu sampai `/api/health`, artikel, dan pengukuran
+membalas 200, lalu catat versinya.
 Tunnel hanya dinyalakan di production. Setiap perubahan selalu di-deploy ke staging dulu.
 
 ```bash
@@ -298,6 +300,7 @@ git pull && bash scripts/deploy.sh staging      # staging (tanpa tunnel)
 git pull && bash scripts/deploy.sh production   # STB (dengan tunnel, butuh .env berisi TUNNEL_TOKEN)
 bash scripts/deploy.sh production rollback      # kembali ke versi berhasil sebelumnya
 bash scripts/deploy.sh production riwayat       # daftar versi yang pernah di-deploy
+bash scripts/deploy.sh production --restart     # paksa restart kedua PocketBase (= FORCE_RESTART=1)
 bash scripts/backup.sh                          # cadangan database manual (backups/)
 bash scripts/backup.sh pulihkan backups/NAMA.tar.gz
 ```
