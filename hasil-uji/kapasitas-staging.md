@@ -6,24 +6,24 @@ Target uji: http://localhost:8081/api
 
 | Pengguna (VU) | Durasi | Request | Request/detik | Rata-rata respons (ms) | Ditolak 429 | Gagal lain |
 |---|---|---|---|---|---|---|
-| 1 | 60s | 180 | 2.98 | 5.7 | 0 | 0.00% |
-| 10 | 60s | 1773 | 29.27 | 6.1 | 0 | 0.00% |
-| 50 | 60s | 8817 | 142.12 | 8.3 | 0 | 0.00% |
+| 1 | 60s | 183 | 2.99 | 5.1 | 0 | 0.00% |
+| 10 | 60s | 1773 | 29.23 | 6.0 | 0 | 0.00% |
+| 50 | 60s | 8892 | 142.37 | 5.4 | 0 | 0.00% |
 
 ### Waktu respons per endpoint (rata-rata / p95, ms)
 
 | Endpoint | 1 VU | 10 VU | 50 VU |
 |---|---|---|---|
-| GET /api/articles | 5.8 / 8.2 | 6.0 / 13.2 | 8.9 / 18.4 |
-| GET /api/facilities | 4.9 / 7.6 | 5.5 / 11.6 | 7.8 / 14.7 |
-| POST /api/measurements | 6.2 / 9.2 | 6.7 / 12.6 | 8.3 / 17.0 |
+| GET /api/articles | 3.8 / 5.4 | 4.1 / 8.3 | 4.8 / 7.2 |
+| GET /api/facilities | 2.6 / 4.4 | 3.4 / 7.4 | 3.1 / 6.0 |
+| POST /api/measurements | 8.8 / 15.6 | 10.5 / 22.2 | 8.3 / 25.4 |
 
 ### Parameter model
 
 | Parameter | Nilai | Keterangan |
 |---|---|---|
-| S (waktu layanan) | 5.7 ms | rata-rata 3 endpoint, uji 1 pengguna |
-| mu (laju layanan per server) | 176.69 request/detik | 1 / S |
+| S (waktu layanan) | 5.1 ms | rata-rata 3 endpoint, uji 1 pengguna |
+| mu (laju layanan per server) | 196.12 request/detik | 1 / S |
 | c (server paralel) | 1 | PocketBase dibatasi 0,5 CPU per container |
 | lambda_1 (laju 1 pengguna aktif) | 0.1 request/detik | asumsi: satu request tiap 10 detik |
 | Kedatangan | Poisson | lambda = N x lambda_1 |
@@ -48,21 +48,21 @@ Target uji: http://localhost:8081/api
 | 12 | 0.34% | 99.80% | 0.20% |
 | 13 | 0.13% | 99.93% | 0.07% |
 
-Dalam 1 detik server sanggup melayani kira-kira 177 request, di atas k terbesar pada tabel (13), jadi lonjakan acak dari 50 pengguna aktif masih terlayani.
+Dalam 1 detik server sanggup melayani kira-kira 196 request, di atas k terbesar pada tabel (13), jadi lonjakan acak dari 50 pengguna aktif masih terlayani.
 
 ### Proyeksi M/M/c (Erlang C)
 
 | Pengguna aktif N | lambda (req/detik) | Utilisasi rho | Peluang antre (Erlang C) | Wq tunggu (ms) | W respons (ms) | Status |
 |---|---|---|---|---|---|---|
-| 1 | 0.10 | 0.1% | 0.1% | 0.0 | 5.7 | aman |
-| 5 | 0.50 | 0.3% | 0.3% | 0.0 | 5.7 | aman |
-| 10 | 1.00 | 0.6% | 0.6% | 0.0 | 5.7 | aman |
-| 25 | 2.50 | 1.4% | 1.4% | 0.1 | 5.7 | aman |
-| 50 | 5.00 | 2.8% | 2.8% | 0.2 | 5.8 | aman |
-| 100 | 10.00 | 5.7% | 5.7% | 0.3 | 6.0 | aman |
-| 200 | 20.00 | 11.3% | 11.3% | 0.7 | 6.4 | aman |
-| 500 | 50.00 | 28.3% | 28.3% | 2.2 | 7.9 | aman |
-| 1413 (maks) | 141.30 | 80.0% | 80.0% | 22.6 | 28.3 | aman |
-| 1414 | 141.40 | 80.0% | 80.0% | 22.7 | 28.3 | waspada |
+| 1 | 0.10 | 0.1% | 0.1% | 0.0 | 5.1 | aman |
+| 5 | 0.50 | 0.3% | 0.3% | 0.0 | 5.1 | aman |
+| 10 | 1.00 | 0.5% | 0.5% | 0.0 | 5.1 | aman |
+| 25 | 2.50 | 1.3% | 1.3% | 0.1 | 5.2 | aman |
+| 50 | 5.00 | 2.5% | 2.5% | 0.1 | 5.2 | aman |
+| 100 | 10.00 | 5.1% | 5.1% | 0.3 | 5.4 | aman |
+| 200 | 20.00 | 10.2% | 10.2% | 0.6 | 5.7 | aman |
+| 500 | 50.00 | 25.5% | 25.5% | 1.7 | 6.8 | aman |
+| 1568 (maks) | 156.80 | 79.9% | 79.9% | 20.3 | 25.4 | aman |
+| 1569 | 156.90 | 80.0% | 80.0% | 20.4 | 25.5 | waspada |
 
-**Kesimpulan:** dengan waktu layanan 5.7 ms dan asumsi tiap pengguna aktif mengirim 0.1 request/detik, server melayani sampai **1413 pengguna aktif bersamaan** sebelum utilisasi melewati 80%. Di atas itu antrean memanjang cepat; pembatas request di gateway (10 request/detik per IP, antrean 20) menahan lonjakan supaya PocketBase tidak kehabisan memori.
+**Kesimpulan:** dengan waktu layanan 5.1 ms dan asumsi tiap pengguna aktif mengirim 0.1 request/detik, server melayani sampai **1568 pengguna aktif bersamaan** sebelum utilisasi melewati 80%. Di atas itu antrean memanjang cepat; pembatas request di gateway (10 request/detik per IP, antrean 20) menahan lonjakan supaya PocketBase tidak kehabisan memori.

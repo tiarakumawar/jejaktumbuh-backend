@@ -1,8 +1,9 @@
 # Persiapan Ujian Lisan JejakTumbuh (Backend)
 
 Catatan jawaban singkat untuk pertanyaan yang mungkin muncul saat presentasi. Angka di sini
-diambil dari uji di staging (WSL2 di laptop) tanggal 8 Desember 2026. Hasil lengkapnya ada di
-folder `hasil-uji/`.
+diambil dari uji di staging (WSL2 di laptop) tanggal 8 Desember 2026, commit `2e8423b`. **Semua
+uji (curl dan uji beban) dijalankan setelah cache gateway dan pengecekan 401 aktif.** Hasil
+lengkapnya ada di folder `hasil-uji/`.
 
 ---
 
@@ -90,7 +91,8 @@ header CORS yang sama.
 **Apa yang terjadi kalau ada ratusan request sekaligus?**
 Gateway membatasi 10 request/detik per IP. Kelebihan sampai 20 request ditampung di antrean,
 lebih dari itu ditolak 429 dengan pesan JSON dan `Retry-After: 1`. Uji staging: 60 request
-bersamaan dari satu IP menghasilkan 49 berhasil dan 11 ditolak 429. PocketBase tidak pernah
+bersamaan dari satu IP menghasilkan 51 berhasil dan 9 ditolak 429 (jumlah persisnya bisa
+bergeser sedikit tiap kali diuji, tergantung urutan request yang tiba). PocketBase tidak pernah
 menerima lebih dari yang sanggup ia layani, jadi memori STB aman.
 
 **Lewat Cloudflare, bukankah semua pengguna terlihat dari IP yang sama?**
@@ -140,36 +142,56 @@ demo tetap bersih. Uji dijalankan selama 60 detik untuk 1, 10, dan 50 pengguna.
 
 | Pengguna | Request | Request/detik | Rata-rata (ms) | p95 terburuk (ms) | 429 | Gagal |
 |---|---|---|---|---|---|---|
-| 1 | 180 | 2,98 | 5,7 | 9,2 | 0 | 0% |
-| 10 | 1.773 | 29,27 | 6,1 | 13,2 | 0 | 0% |
-| 50 | 8.817 | 142,12 | 8,3 | 18,4 | 0 | 0% |
+| 1 | 183 | 2,99 | 5,1 | 15,6 | 0 | 0% |
+| 10 | 1.773 | 29,23 | 6,0 | 22,2 | 0 | 0% |
+| 50 | 8.892 | 142,37 | 5,4 | 25,4 | 0 | 0% |
 
 Semua lulus batas (gagal < 1%, p95 < 2 detik). Dari 1 ke 50 pengguna, laju request naik hampir
-50 kali lipat, sedangkan rata-rata waktu respons hanya naik dari 5,7 ms ke 8,3 ms.
+50 kali lipat, sedangkan rata-rata waktu respons hanya naik dari 5,1 ms ke 5,4 ms. p95 terburuk
+selalu dari `POST /api/measurements`, karena endpoint ini menulis ke database dan menghitung
+z-score, dan tidak di-cache.
+
+Waktu respons rata-rata per endpoint (ms):
+
+| Endpoint | 1 pengguna | 10 pengguna | 50 pengguna |
+|---|---|---|---|
+| GET /api/articles (di-cache) | 3,8 | 4,1 | 4,8 |
+| GET /api/facilities (di-cache) | 2,6 | 3,4 | 3,1 |
+| POST /api/measurements | 8,8 | 10,5 | 8,3 |
+
+**Apa pengaruh cache?**
+Pada uji 50 pengguna sebelum cache dipasang, rata-rata articles 8,9 ms dan facilities 7,8 ms.
+Setelah cache, keduanya 4,8 ms dan 3,1 ms, karena sebagian besar request dijawab Nginx tanpa
+menyentuh PocketBase. Measurements tidak berubah (8,3 ms) karena memang tidak di-cache.
 
 **Apa hubungannya dengan Poisson?**
 Pengguna mengirim request secara acak dan saling bebas, jadi jumlah request yang datang per
 detik dimodelkan sebagai distribusi Poisson. Kalau satu pengguna aktif rata-rata mengirim
 0,1 request/detik (satu layar tiap 10 detik), maka 50 pengguna menghasilkan λ = 5 request/detik.
 Dari tabel Poisson, peluang lebih dari 10 request datang dalam satu detik hanya 1,37%, dan
-lebih dari 13 request hanya 0,07%. Server sanggup sekitar 177 request/detik, jadi lonjakan acak
+lebih dari 13 request hanya 0,07%. Server sanggup sekitar 196 request/detik, jadi lonjakan acak
 dari 50 pengguna masih sangat jauh dari batas.
 
 **Apa itu Erlang C dan bagaimana dipakai?**
 Erlang C adalah rumus antrean M/M/c: kedatangan Poisson, waktu layanan eksponensial, c server.
 Rumus ini memberi peluang sebuah request harus antre, lalu waktu tunggu rata-rata
 Wq = C / (cμ - λ) dan waktu respons W = Wq + S. Parameternya dari uji 1 pengguna: waktu layanan
-S = 5,7 ms, jadi μ = 1/S ≈ 177 request/detik, dengan c = 1 (perkiraan aman karena PocketBase
-dibatasi 0,5 CPU). Dengan batas utilisasi aman 80%, server melayani sampai sekitar
-**1.413 pengguna aktif bersamaan** (λ ≈ 141 request/detik, waktu respons ≈ 28 ms).
+S = 5,1 ms (rata-rata ketiga endpoint), jadi μ = 1/S ≈ 196 request/detik, dengan c = 1 (perkiraan
+aman karena PocketBase dibatasi 0,5 CPU). Dengan batas utilisasi aman 80%, server melayani sampai
+sekitar **1.568 pengguna aktif bersamaan** (λ ≈ 157 request/detik, waktu respons ≈ 25 ms).
 
-**Apakah angka 1.413 itu berlaku di STB?**
+S ini rata-rata dari campuran request yang sama dengan skenario uji: dua bacaan yang sebagian
+besar dijawab cache dan satu tulisan ke database. Kalau pengguna nyata lebih banyak mencatat
+pengukuran, S mendekati 8,8 ms (waktu `POST /api/measurements`) dan kapasitasnya turun menjadi
+sekitar 900 pengguna aktif.
+
+**Apakah angka 1.568 itu berlaku di STB?**
 Tidak bisa langsung. Uji dilakukan ke `localhost` di laptop, jadi tidak ada waktu jaringan dan
 CPU laptop lebih kuat dari STB. Angka staging adalah batas atas. Uji di STB (maksimal 10 pengguna
 karena STB juga menjalankan KatalogKu) akan memberi S yang lebih besar, sehingga kapasitasnya
 lebih kecil. Di sisi lain, model c = 1 cenderung pesimis: pada uji 50 pengguna server benar-benar
-melayani 142 request/detik dengan rata-rata 8,3 ms, padahal model memperkirakan sekitar 28 ms
-pada beban itu. Penyebabnya, PocketBase melayani request secara paralel dan beban terbagi ke dua
+melayani 142 request/detik dengan rata-rata 5,4 ms, padahal model memperkirakan sekitar 19 ms
+pada beban itu (utilisasi 73%). Penyebabnya, PocketBase melayani request secara paralel dan beban terbagi ke dua
 service.
 
 **Kenapa pada uji 50 pengguna tidak ada 429?**
