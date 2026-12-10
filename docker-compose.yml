@@ -12,6 +12,10 @@ services:
       - growth_data:/pb_data
       - ./growth-service/pb_hooks:/pb_hooks:ro
       - ./growth-service/pb_migrations:/pb_migrations:ro
+    environment:
+      # 1 = aktifkan route uji POST /api/uji/jadwal-wajib (superuser saja, tidak dibuka di gateway).
+      # HANYA untuk staging: JEJAK_UJI_CRON=1 bash scripts/deploy.sh staging. Jangan diisi di production.
+      JEJAK_UJI_CRON: ${JEJAK_UJI_CRON:-0}
     ports:
       - "8191:8090"     # dashboard admin (hanya dari jaringan lokal): http://IP_SERVER:8191/_/
     healthcheck:        # PocketBase dianggap sehat kalau /api/health membalas 200

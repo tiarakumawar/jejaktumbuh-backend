@@ -4,31 +4,46 @@
 // Catatan: kode di dalam handler PocketBase berjalan terpisah, jadi semua
 // require() harus ditulis DI DALAM handler.
 
-// Hanya orang tua pemilik anak yang boleh menambah, mengubah, atau menghapus pengukuran.
-// Dokter yang terkait anak hanya bisa membaca (rule collection), jadi perubahan darinya dibalas 403.
-onRecordCreateRequest((e) => {
-  require(`${__hooks}/akses.js`).cekAnakCatatan(e, false, "menambah pengukuran");
-  const { hitung } = require(`${__hooks}/handler.js`);
-  hitung(e);
+// ---- Status akun ----
+// Akun dokter dan petugas yang belum diverifikasi admin (atau ditolak) bisa login dan membaca
+// profilnya sendiri, tetapi tidak bisa membaca data peran. Aksi tulis dijaga wajibPeran/wajibAktif
+// di akses.js. Pesannya: "Akunmu masih menunggu verifikasi admin." atau alasan penolakan.
+onRecordsListRequest((e) => {
+  require(`${__hooks}/akses.js`).wajibAktif(e);
   e.next();
+}, "children", "measurements", "appointments", "home_visits", "consultations", "consultation_messages", "snack_logs", "facility_links");
+
+onRecordViewRequest((e) => {
+  require(`${__hooks}/akses.js`).wajibAktif(e);
+  e.next();
+}, "children", "measurements", "appointments", "home_visits", "consultations", "consultation_messages", "snack_logs", "facility_links");
+
+// Pengukuran: orang tua pemilik anak (sumber catatan_orang_tua, atau mandiri untuk jadwal wajib)
+// dan petugas lewat jadwal di fasilitasnya (sumber faskes). Mengubah dan menghapus hanya orang tua,
+// kecuali pengukuran faskes. Dokter terkait hanya membaca (rule), jadi perubahan darinya dibalas 403.
+onRecordCreateRequest((e) => {
+  const akses = require(`${__hooks}/akses.js`);
+  const info = akses.siapkanPengukuran(e);
+  require(`${__hooks}/handler.js`).hitung(e);
+  e.next();
+  akses.setelahPengukuran(info);
 }, "measurements");
 
 onRecordUpdateRequest((e) => {
-  require(`${__hooks}/akses.js`).cekAnakCatatan(e, true, "mengubah pengukuran");
-  const { hitung } = require(`${__hooks}/handler.js`);
-  hitung(e);
+  require(`${__hooks}/akses.js`).cekUbahPengukuran(e);
+  require(`${__hooks}/handler.js`).hitung(e);
   e.next();
 }, "measurements");
 
 onRecordDeleteRequest((e) => {
-  require(`${__hooks}/akses.js`).wajibPemilikAnak(e, "menghapus pengukuran");
+  require(`${__hooks}/akses.js`).hapusPengukuran(e);
   e.next();
 }, "measurements");
 
 // Pemilik profil anak selalu diisi otomatis dengan akun yang sedang login,
 // supaya orang tua tidak bisa membuat profil atas nama akun lain.
 // Tanggal lahir dicek: tidak di masa depan dan usia anak maksimal 228 bulan.
-// Fasilitas tempat anak terdaftar (facility_id) dicek ke recommendation-service.
+// facility_id anak tidak bisa diisi langsung; diisi saat petugas menerima pengajuan (facility_links).
 onRecordCreateRequest((e) => {
   require(`${__hooks}/akses.js`).wajibPeran(e, ["orang_tua"], "membuat profil anak");
   if (e.auth?.collection().name === "users") {
@@ -36,7 +51,7 @@ onRecordCreateRequest((e) => {
   }
   const { cekAnak } = require(`${__hooks}/handler.js`);
   cekAnak(e, false);
-  require(`${__hooks}/akses.js`).isiFasilitasAnak(e, false);
+  require(`${__hooks}/akses.js`).tolakFasilitasAnak(e, false);
   e.next();
 }, "children");
 
@@ -44,7 +59,7 @@ onRecordUpdateRequest((e) => {
   require(`${__hooks}/akses.js`).wajibPemilikAnak(e, "mengubah profil anak");
   const { cekAnak } = require(`${__hooks}/handler.js`);
   cekAnak(e, true);
-  require(`${__hooks}/akses.js`).isiFasilitasAnak(e, true);
+  require(`${__hooks}/akses.js`).tolakFasilitasAnak(e, true);
   e.next();
 }, "children");
 
@@ -60,8 +75,9 @@ onRecordEnrich((e) => {
 }, "children");
 
 // ---- Peran pengguna (orang_tua, petugas, dokter) ----
-// Pendaftaran lewat aplikasi selalu menjadi orang_tua. Role dan facility_id hanya bisa
-// diubah admin; pemilik akun boleh mengubah nama, telepon, alamat, dan kata sandi.
+// Saat daftar, pengguna memilih role. Orang tua langsung aktif; dokter dan petugas menunggu
+// verifikasi admin. Role, facility_id, status_akun, dan alasan_penolakan hanya bisa diubah admin;
+// pemilik akun boleh mengubah nama, telepon, alamat, kata sandi, dan (dokter) profil dokter.
 onRecordCreateRequest((e) => {
   require(`${__hooks}/akses.js`).siapkanAkunBaru(e);
   e.next();
@@ -71,6 +87,27 @@ onRecordUpdateRequest((e) => {
   require(`${__hooks}/akses.js`).cekUbahAkun(e);
   e.next();
 }, "users");
+
+// ---- Penghubungan anak ke faskes: diajukan orang tua, diterima/ditolak petugas fasilitas itu ----
+onRecordCreateRequest((e) => {
+  const akses = require(`${__hooks}/akses.js`);
+  akses.siapkanPengajuan(e);
+  e.next();
+  akses.setelahPengajuan(e);
+}, "facility_links");
+
+onRecordUpdateRequest((e) => {
+  const akses = require(`${__hooks}/akses.js`);
+  const info = akses.cekUbahPengajuan(e);
+  e.next();
+  akses.setelahUbahPengajuan(e, info);
+}, "facility_links");
+
+// Petugas tidak melihat ID akun orang tua; ia melihat nama, jenis kelamin, dan usia anak.
+onRecordEnrich((e) => {
+  require(`${__hooks}/akses.js`).sembunyikanBidang(e, "facility_links");
+  e.next();
+}, "facility_links");
 
 // ---- Layanan fasilitas: dikelola petugas fasilitas itu, dibaca semua orang ----
 onRecordCreateRequest((e) => {
@@ -83,10 +120,54 @@ onRecordUpdateRequest((e) => {
   e.next();
 }, "facility_services");
 
-// ---- Jadwal pemeriksaan: dibuat orang tua, dikonfirmasi petugas fasilitas ----
-onRecordCreateRequest((e) => {
-  require(`${__hooks}/akses.js`).siapkanJadwal(e);
+onRecordDeleteRequest((e) => {
+  require(`${__hooks}/akses.js`).wajibPeran(e, ["petugas"], "menghapus layanan fasilitas");
   e.next();
+}, "facility_services");
+
+// Biaya 0 = biaya belum dicantumkan (bukan gratis); respons diberi fee_keterangan.
+onRecordEnrich((e) => {
+  require(`${__hooks}/akses.js`).keteranganBiayaLayanan(e);
+  e.next();
+}, "facility_services");
+
+// ---- Jam layanan (slot): layanan fasilitas oleh petugas, jadwal praktik oleh dokter ----
+onRecordCreateRequest((e) => {
+  require(`${__hooks}/akses.js`).siapkanJamLayanan(e);
+  e.next();
+}, "service_hours");
+
+onRecordUpdateRequest((e) => {
+  require(`${__hooks}/akses.js`).cekUbahJamLayanan(e);
+  e.next();
+}, "service_hours");
+
+onRecordDeleteRequest((e) => {
+  require(`${__hooks}/akses.js`).hapusJamLayanan(e);
+  e.next();
+}, "service_hours");
+
+// Daftar dokter aktif (profil publik saja) dan slot home service seorang dokter (publik).
+// Lewat gateway: GET /api/doctors?konsultasi=1&home_service=1, GET /api/doctors/{id}/slots
+routerAdd("GET", "/api/doctors", (e) => {
+  return require(`${__hooks}/akses.js`).daftarDokter(e);
+});
+
+routerAdd("GET", "/api/doctors/{id}/slots", (e) => {
+  return require(`${__hooks}/akses.js`).daftarSlotDokter(e);
+});
+
+// Slot tersedia satu layanan fasilitas (publik). Lewat gateway: GET /api/service-slots
+routerAdd("GET", "/api/service-slots", (e) => {
+  return require(`${__hooks}/akses.js`).daftarSlotLayanan(e);
+});
+
+// ---- Jadwal pemeriksaan: tambahan dari orang tua, wajib dari sistem (cron) atau petugas ----
+onRecordCreateRequest((e) => {
+  const akses = require(`${__hooks}/akses.js`);
+  const info = akses.siapkanJadwal(e);
+  e.next();
+  if (info) akses.cekKuotaSetelahSimpan("appointments", info.pemilik, e.record, info.kuota);
 }, "appointments");
 
 onRecordUpdateRequest((e) => {
@@ -94,10 +175,12 @@ onRecordUpdateRequest((e) => {
   e.next();
 }, "appointments");
 
-// ---- Home service: dipesan orang tua, diterima/ditolak/diselesaikan dokter, bayar simulasi ----
+// ---- Home service: orang tua memilih dokter dan slot; dokter itu menerima/menolak/menyelesaikan; bayar simulasi ----
 onRecordCreateRequest((e) => {
-  require(`${__hooks}/akses.js`).siapkanKunjungan(e);
+  const akses = require(`${__hooks}/akses.js`);
+  const info = akses.siapkanKunjungan(e);
   e.next();
+  if (info) akses.cekKuotaSetelahSimpan("home_visits", info.pemilik, e.record, info.kuota);
 }, "home_visits");
 
 onRecordUpdateRequest((e) => {
@@ -111,7 +194,7 @@ onRecordEnrich((e) => {
   e.next();
 }, "home_visits");
 
-// ---- Konsultasi asinkron: dibuka orang tua, dibalas dokter dalam satu utas ----
+// ---- Konsultasi asinkron: orang tua memilih dokter, hanya dokter itu yang membalas dalam satu utas ----
 onRecordCreateRequest((e) => {
   require(`${__hooks}/akses.js`).siapkanKonsultasi(e);
   e.next();
@@ -149,3 +232,41 @@ onRecordDeleteRequest((e) => {
 routerAdd("GET", "/api/snack-summary", (e) => {
   return require(`${__hooks}/akses.js`).ringkasanJajan(e);
 });
+
+// ---- Panduan ukur mandiri (publik, statis, setiap bagian mencantumkan sumber resmi) ----
+// Lewat gateway: GET /api/panduan-ukur atau /api/panduan-ukur?usia_bulan=18
+routerAdd("GET", "/api/panduan-ukur", (e) => {
+  const q = e.requestInfo().query || {};
+  let usia = null;
+  if (q.usia_bulan !== undefined && q.usia_bulan !== "") {
+    usia = Number(q.usia_bulan);
+    if (!Number.isInteger(usia) || usia < 0 || usia > 228) {
+      throw new BadRequestError("Parameter usia_bulan harus bilangan bulat 0 sampai 228.");
+    }
+  }
+  return e.json(200, require(`${__hooks}/panduan_ukur.js`).panduanUntukUsia(usia));
+});
+
+// ---- Jadwal pemeriksaan wajib otomatis ----
+// Sekali sehari pukul 18:00 UTC (01:00 WIB): setiap anak yang terhubung (diterima) ke faskes dan
+// belum punya jadwal wajib di bulan ini (kalau masih ada slot) atau bulan berikutnya mendapat jadwal
+// wajib di slot tersedia pertama pada layanan rutin faskes itu. Frekuensinya di jadwal_wajib.js.
+cronAdd("jadwal_wajib_bulanan", "0 18 * * *", () => {
+  require(`${__hooks}/jadwal_wajib_db.js`).jalankanAman(new Date());
+});
+
+// Jadwal wajib berikutnya untuk satu anak, dengan pilihan aksi orang tua.
+// Lewat gateway: GET /api/next-checkup?child=ID
+routerAdd("GET", "/api/next-checkup", (e) => {
+  return require(`${__hooks}/jadwal_wajib_db.js`).jadwalBerikutnya(e);
+});
+
+// Pemicu cron untuk pengujian, HANYA aktif kalau variabel lingkungan JEJAK_UJI_CRON=1 (diisi saat
+// deploy staging untuk uji, tidak pernah di production) dan hanya untuk superuser. Route ini tidak
+// dibuka di gateway, jadi hanya bisa dipanggil langsung ke port PocketBase (jaringan lokal).
+// POST /api/uji/jadwal-wajib?sekarang=2027-01-01T00:00:00Z (opsional, tidak boleh di masa lalu)
+if ($os.getenv("JEJAK_UJI_CRON") === "1") {
+  routerAdd("POST", "/api/uji/jadwal-wajib", (e) => {
+    return require(`${__hooks}/jadwal_wajib_db.js`).pemicuUji(e);
+  }, $apis.requireSuperuserAuth());
+}

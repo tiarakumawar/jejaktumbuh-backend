@@ -43,7 +43,7 @@ Backend:
 
 ```powershell
 cd C:\Users\gisel\Documents\jejaktumbuh\jejaktumbuh-backend
-node --test growth-service/tests/growth.test.js   # harus 17 pass, 0 fail
+node --test growth-service/tests/growth.test.js growth-service/tests/aturan.test.js growth-service/tests/jajan.test.js growth-service/tests/slot.test.js growth-service/tests/jadwal_wajib.test.js growth-service/tests/panduan_ukur.test.js   # harus 0 fail
 ```
 
 Aplikasi:
@@ -366,13 +366,13 @@ Cadangan harian otomatis (opsional, di STB): `crontab -e`, tambahkan
 
 ## Cache di gateway
 
-`GET /api/articles` dan `GET /api/facilities` di-cache 30 detik oleh Nginx (`proxy_cache` di
+`GET /api/articles`, `GET /api/facilities`, dan `GET /api/panduan-ukur` di-cache 30 detik oleh Nginx (`proxy_cache` di
 `gateway/nginx.conf`). Request yang sama dalam 30 detik dijawab gateway tanpa menyentuh PocketBase,
 sehingga beban CPU dan memori STB berkurang untuk data yang paling sering dibaca.
 
 | Aturan | Alasan |
 |---|---|
-| Hanya articles dan facilities | publik, hanya baca, jarang berubah |
+| Hanya articles, facilities, dan panduan ukur | publik, hanya baca, jarang berubah. Slot, daftar dokter, dan layanan fasilitas tidak di-cache karena sisa kuota harus selalu terbaru |
 | Berlaku 30 detik | perubahan oleh admin tetap cepat terlihat |
 | Kunci = URL lengkap + header Origin | PocketBase hanya mengirim header CORS kalau ada Origin; tanpa ini respons dari aplikasi HP bisa tersaji ke browser tanpa CORS |
 | Request dengan `Authorization` tidak memakai cache | aman kalau suatu saat ada data per pengguna |
@@ -482,15 +482,59 @@ dashboard (port 8191 untuk growth-service, hanya dari jaringan lokal; gateway ti
 |---|---|---|
 | Admin | superuser PocketBase | `pocketbase superuser upsert` di server |
 | Orang tua | `users` dengan `role = orang_tua` | daftar sendiri lewat aplikasi |
-| Petugas fasilitas kesehatan | `users` dengan `role = petugas` dan `facility_id` | admin |
-| Dokter (mandiri, tidak terikat fasilitas) | `users` dengan `role = dokter` | admin |
+| Petugas fasilitas kesehatan | `users` dengan `role = petugas` dan `facility_id` | daftar sendiri, lalu diverifikasi admin |
+| Dokter (mandiri, tidak terikat fasilitas) | `users` dengan `role = dokter` dan profil dokter | daftar sendiri, lalu diverifikasi admin |
 
-Membuat akun petugas atau dokter: buka `http://IP_SERVER:8191/_/`, login superuser, collection
-`users`, **New record**, isi email, kata sandi, nama, dan `role`. Untuk petugas isi juga `facility_id`
-dengan ID fasilitas (lihat `GET /api/facilities`, misalnya `fspkmdago000001`). Hook menolak petugas
-tanpa fasilitas atau dengan ID yang tidak ada, dan mengosongkan `facility_id` untuk dokter dan orang tua.
-Pengguna sendiri tidak bisa mengubah `role` atau `facility_id` (saat daftar ditimpa `orang_tua`, saat
-edit profil ditolak `403`).
+Orang tua langsung `status_akun = aktif`. Dokter dan petugas yang mendaftar lewat aplikasi berstatus
+`menunggu_verifikasi`: mereka bisa login dan membaca profilnya, tetapi semua aksi peran ditolak `403`
+("Akunmu masih menunggu verifikasi admin.") sampai admin memverifikasi.
+
+### Cara admin memverifikasi akun dokter atau petugas
+
+1. Buka dashboard growth-service dari jaringan lokal server: `http://IP_SERVER:8191/_/` (staging di
+   laptop: `http://localhost:8191/_/`). Dashboard tidak dibuka lewat gateway atau tunnel.
+2. Login sebagai superuser. Kalau belum punya, buat dulu di server:
+   `docker compose exec growth-service pocketbase superuser upsert EMAIL KATA_SANDI --dir=/pb_data`
+   (jalankan sendiri di terminal, jangan simpan kata sandinya di repo).
+3. Buka collection **users**, lalu saring akun yang menunggu dengan filter
+   `status_akun = "menunggu_verifikasi"`.
+4. Periksa datanya:
+   - **Petugas**: `facility_id` harus fasilitas tempat ia benar-benar bertugas (cocokkan dengan
+     `GET /api/facilities`, misalnya `fspkmdago000001` untuk UPTD Puskesmas Dago). Konfirmasi ke
+     fasilitas itu di luar aplikasi, misalnya lewat telepon resmi fasilitas.
+   - **Dokter**: periksa nama dan `spesialisasi`, lalu cek keabsahannya di luar aplikasi (misalnya
+     surat tanda registrasi). `biaya_home_service` 0 berarti biaya belum dicantumkan.
+5. Klik akunnya, lalu ubah `status_akun`:
+   - **Setujui**: pilih `aktif`, lalu **Save changes**. `alasan_penolakan` dikosongkan otomatis.
+   - **Tolak**: pilih `ditolak` dan **wajib** isi `alasan_penolakan` (misalnya "Fasilitas tidak
+     mengonfirmasi bahwa Anda bertugas di sana."). Tanpa alasan, penyimpanan ditolak hook. Alasan ini
+     ditampilkan ke pengguna setiap kali ia mencoba aksi peran.
+6. Minta pengguna login ulang atau memuat ulang profil (`POST /api/auth/auth-refresh`) supaya
+   aplikasi membaca status barunya.
+
+Admin juga bisa membuat akun petugas atau dokter langsung: collection `users`, **New record**, isi
+email, kata sandi, nama, `role`, dan `facility_id` (petugas). Kalau `status_akun` dikosongkan, akun
+buatan admin langsung `aktif`. Hook menolak petugas tanpa fasilitas atau dengan ID yang tidak ada,
+dan mengosongkan `facility_id` untuk dokter dan orang tua.
+
+Pengguna sendiri tidak bisa mengubah `role`, `facility_id`, `status_akun`, atau `alasan_penolakan`
+(edit profil ditolak `403`). Petugas yang pindah fasilitas perlu diubah admin.
+
+### Pemicu cron jadwal wajib (khusus staging)
+
+Cron `jadwal_wajib_bulanan` berjalan sendiri pukul 01:00 WIB. Untuk menguji tanpa menunggu, ada
+route `POST /api/uji/jadwal-wajib?sekarang=ISO` yang **hanya terdaftar kalau variabel lingkungan
+`JEJAK_UJI_CRON=1`** dan hanya bisa dipanggil superuser. Route ini tidak dibuka di gateway
+(`location /` membalas 404), jadi hanya bisa dipanggil langsung ke port 8191 dari jaringan lokal.
+
+```bash
+# Staging saja; JANGAN isi JEJAK_UJI_CRON di STB/production
+JEJAK_UJI_CRON=1 bash scripts/deploy.sh staging --restart
+```
+
+Deploy berikutnya tanpa variabel itu (bawaan `0` di `docker-compose.yml`) menonaktifkan route lagi.
+Cek: `curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8191/api/uji/jadwal-wajib`
+harus `404`.
 
 Matriks akses lengkap untuk keempat aktor ada di README (bagian "Matriks akses").
 

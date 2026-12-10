@@ -7,20 +7,63 @@ const a = require("../pb_hooks/aturan.js");
 
 // ---------- Peran dan edit profil ----------
 
-test("akun baru dari aplikasi selalu orang_tua", () => {
-  assert.equal(a.peranAkunBaru(), "orang_tua");
-  assert.ok(a.PERAN.includes("petugas") && a.PERAN.includes("dokter"));
+const PROFIL_DOKTER = {
+  spesialisasi: "Dokter umum", keterangan: "", area_layanan: "Coblong, Kota Bandung",
+  biaya_home_service: 150000, terima_konsultasi: true, terima_home_service: true,
+};
+
+test("daftar orang tua: langsung aktif, tanpa fasilitas; role kosong dianggap orang tua", () => {
+  assert.deepEqual(a.aturPendaftaran({ role: "orang_tua", facility_id: "fspkmdago000001" }),
+    { role: "orang_tua", status_akun: "aktif", facility_id: "", profilDikosongkan: true });
+  assert.equal(a.aturPendaftaran({}).role, "orang_tua");
+  assert.equal(a.aturPendaftaran({}).status_akun, "aktif");
+});
+
+test("daftar petugas: wajib memilih fasilitas, status menunggu verifikasi", () => {
+  const h = a.aturPendaftaran({ role: "petugas", facility_id: "fspkmdago000001" });
+  assert.equal(h.status_akun, "menunggu_verifikasi");
+  assert.equal(h.facility_id, "fspkmdago000001");
+  assert.match(a.aturPendaftaran({ role: "petugas" }).error, /wajib memilih fasilitas/);
+});
+
+test("daftar dokter: wajib profil, status menunggu verifikasi, tanpa fasilitas", () => {
+  const h = a.aturPendaftaran({ role: "dokter", facility_id: "fspkmdago000001", ...PROFIL_DOKTER });
+  assert.deepEqual(h, { role: "dokter", status_akun: "menunggu_verifikasi", facility_id: "", profilDikosongkan: false });
+  assert.match(a.aturPendaftaran({ role: "dokter" }).error, /spesialisasi/);
+  assert.match(a.aturPendaftaran({ role: "dokter", ...PROFIL_DOKTER, area_layanan: "" }).error, /area layanan/);
+  assert.match(a.aturPendaftaran({ role: "dokter", ...PROFIL_DOKTER, biaya_home_service: 0 }).error, /biaya home service/);
+  // Dokter yang hanya menerima konsultasi tidak wajib area dan biaya
+  assert.equal(a.aturPendaftaran({ role: "dokter", spesialisasi: "Dokter umum", terima_konsultasi: true }).error, undefined);
+});
+
+test("daftar dengan role tidak dikenal (termasuk admin) ditolak", () => {
+  assert.match(a.aturPendaftaran({ role: "admin" }).error, /Role harus salah satu/);
+});
+
+test("akun belum aktif: pesan menunggu verifikasi atau alasan penolakan", () => {
+  assert.equal(a.pesanAkunBelumAktif("aktif", ""), null);
+  assert.equal(a.pesanAkunBelumAktif("menunggu_verifikasi", ""), "Akunmu masih menunggu verifikasi admin.");
+  assert.equal(a.pesanAkunBelumAktif("", ""), "Akunmu masih menunggu verifikasi admin.");
+  assert.match(a.pesanAkunBelumAktif("ditolak", "STR tidak terbaca"), /ditolak admin\. Alasan: STR tidak terbaca/);
 });
 
 test("pemilik akun boleh mengubah nama, telepon, dan alamat", () => {
-  assert.equal(a.cekUbahAkun(["name", "phone", "address"]), null);
-  assert.equal(a.cekUbahAkun([]), null);
+  assert.equal(a.cekUbahAkun(["name", "phone", "address"], "orang_tua"), null);
+  assert.equal(a.cekUbahAkun([], "dokter"), null);
 });
 
-test("pemilik akun tidak boleh mengubah role atau facility_id", () => {
-  assert.match(a.cekUbahAkun(["role"]), /role hanya bisa diubah admin/);
-  assert.match(a.cekUbahAkun(["name", "facility_id"]), /facility_id/);
-  assert.match(a.cekUbahAkun(["role", "facility_id"]), /role dan facility_id/);
+test("pemilik akun tidak boleh mengubah role, facility_id, status_akun, atau alasan_penolakan", () => {
+  assert.match(a.cekUbahAkun(["role"], "orang_tua"), /role hanya bisa diubah admin/);
+  assert.match(a.cekUbahAkun(["name", "facility_id"], "petugas"), /facility_id/);
+  assert.match(a.cekUbahAkun(["role", "facility_id"], "dokter"), /role dan facility_id/);
+  assert.match(a.cekUbahAkun(["status_akun"], "dokter"), /status_akun hanya bisa diubah admin/);
+  assert.match(a.cekUbahAkun(["alasan_penolakan"], "petugas"), /alasan_penolakan/);
+});
+
+test("profil dokter hanya boleh diubah akun dokter", () => {
+  assert.equal(a.cekUbahAkun(["spesialisasi", "biaya_home_service"], "dokter"), null);
+  assert.match(a.cekUbahAkun(["spesialisasi"], "orang_tua"), /hanya untuk akun dokter/);
+  assert.match(a.cekUbahAkun(["terima_konsultasi"], "petugas"), /hanya untuk akun dokter/);
 });
 
 test("ID tetap fasilitas di migrasi memakai format ID PocketBase (15 huruf kecil/angka)", () => {
@@ -68,7 +111,9 @@ test("jadwal: status yang tidak berubah selalu boleh", () => {
 
 test("jadwal: field yang boleh diubah per peran", () => {
   assert.equal(a.cekBidangUbah("appointments", "orang_tua", ["status"]), null);
-  assert.match(a.cekBidangUbah("appointments", "orang_tua", ["scheduled_at"]), /scheduled_at/);
+  // Memindahkan jadwal (scheduled_at) boleh, divalidasi slot di hook; anak dan fasilitas tidak boleh diganti
+  assert.equal(a.cekBidangUbah("appointments", "orang_tua", ["scheduled_at"]), null);
+  assert.match(a.cekBidangUbah("appointments", "orang_tua", ["child"]), /child/);
   assert.equal(a.cekBidangUbah("appointments", "petugas", ["status", "status_note"]), null);
   assert.match(a.cekBidangUbah("appointments", "petugas", ["facility_id"]), /facility_id/);
   assert.match(a.cekBidangUbah("appointments", "dokter", ["status"]), /dokter tidak boleh/);
@@ -98,11 +143,21 @@ test("home service: alur status dokter dan orang tua", () => {
   assert.ok(a.cekTransisi("home_visits", "petugas", "menunggu", "diterima"));
 });
 
-test("home service: dokter wajib mengisi biaya saat menerima, dan tidak bisa mengubahnya sesudahnya", () => {
-  assert.equal(a.cekBiayaKunjungan(kunjungan(), kunjungan({ status: "diterima", fee: 150000 })), null);
-  assert.match(a.cekBiayaKunjungan(kunjungan(), kunjungan({ status: "diterima" })), /Isi biaya/);
-  assert.match(a.cekBiayaKunjungan(kunjungan({ status: "diterima", fee: 150000 }), kunjungan({ status: "diterima", fee: 1 })), /saat menerima/);
-  assert.equal(a.cekBiayaKunjungan(kunjungan(), kunjungan({ status: "ditolak" })), null);
+const DOKTER_HS = { role: "dokter", status_akun: "aktif", terima_home_service: true, terima_konsultasi: false, biaya_home_service: 150000 };
+
+test("pilih dokter home service: harus dokter aktif yang menerima home service dan punya biaya", () => {
+  assert.equal(a.cekDokterDipilih(DOKTER_HS, "home_service"), null);
+  assert.match(a.cekDokterDipilih(null, "home_service"), /tidak ditemukan/);
+  assert.match(a.cekDokterDipilih({ ...DOKTER_HS, role: "orang_tua" }, "home_service"), /tidak ditemukan/);
+  assert.match(a.cekDokterDipilih({ ...DOKTER_HS, status_akun: "menunggu_verifikasi" }, "home_service"), /tidak ditemukan/);
+  assert.match(a.cekDokterDipilih({ ...DOKTER_HS, terima_home_service: false }, "home_service"), /tidak menerima home service/);
+  assert.match(a.cekDokterDipilih({ ...DOKTER_HS, biaya_home_service: 0 }, "home_service"), /belum mencantumkan biaya/);
+});
+
+test("home service: biaya tidak bisa diubah dokter maupun orang tua (diambil dari profil dokter)", () => {
+  assert.match(a.cekBidangUbah("home_visits", "dokter", ["status", "fee"]), /fee/);
+  assert.match(a.cekBidangUbah("home_visits", "orang_tua", ["fee"]), /fee/);
+  assert.match(a.cekBidangUbah("home_visits", "orang_tua", ["assigned_doctor"]), /assigned_doctor/);
 });
 
 test("home service: orang tua membayar setelah pesanan diterima", () => {
@@ -126,7 +181,7 @@ test("home service: field yang boleh diubah per peran", () => {
   assert.equal(a.cekBidangUbah("home_visits", "orang_tua", ["payment_method", "payment_status"]), null);
   assert.match(a.cekBidangUbah("home_visits", "orang_tua", ["fee"]), /fee/);
   assert.match(a.cekBidangUbah("home_visits", "orang_tua", ["paid_at"]), /paid_at/);
-  assert.equal(a.cekBidangUbah("home_visits", "dokter", ["status", "fee", "status_note"]), null);
+  assert.equal(a.cekBidangUbah("home_visits", "dokter", ["status", "status_note"]), null);
   assert.match(a.cekBidangUbah("home_visits", "dokter", ["address"]), /address/);
 });
 
@@ -143,10 +198,24 @@ test("konsultasi: orang tua atau dokter penangan bisa menutup", () => {
   assert.match(a.cekBidangUbah("consultations", "dokter", ["doctor"]), /doctor/);
 });
 
-test("pesan konsultasi: balasan pertama dokter mengambil konsultasi", () => {
-  const k = { status: "terbuka", parent: "ortu1", doctor: "" };
-  assert.deepEqual(a.cekPesanKonsultasi("dokter", "dok1", k), { ambil: true });
+test("pesan konsultasi: balasan pertama dokter yang dipilih menandai ditangani", () => {
+  const k = { status: "terbuka", parent: "ortu1", doctor: "dok1" };
+  assert.deepEqual(a.cekPesanKonsultasi("dokter", "dok1", k), { ditangani: true });
   assert.deepEqual(a.cekPesanKonsultasi("orang_tua", "ortu1", k), {});
+});
+
+test("pesan konsultasi: tidak ada lagi konsultasi terbuka yang bisa diambil dokter lain", () => {
+  const k = { status: "terbuka", parent: "ortu1", doctor: "dok1" };
+  assert.match(a.cekPesanKonsultasi("dokter", "dok2", k).error, /dokter lain/);
+  // Konsultasi tanpa dokter (data lama) tidak bisa dibalas dokter mana pun
+  assert.match(a.cekPesanKonsultasi("dokter", "dok2", { ...k, doctor: "" }).error, /dokter lain/);
+});
+
+test("pilih dokter konsultasi: harus dokter aktif yang menerima konsultasi", () => {
+  const d = { role: "dokter", status_akun: "aktif", terima_konsultasi: true, terima_home_service: false, biaya_home_service: 0 };
+  assert.equal(a.cekDokterDipilih(d, "konsultasi"), null);
+  assert.match(a.cekDokterDipilih({ ...d, terima_konsultasi: false }, "konsultasi"), /tidak menerima konsultasi/);
+  assert.match(a.cekDokterDipilih({ ...d, status_akun: "ditolak" }, "konsultasi"), /tidak ditemukan/);
 });
 
 test("pesan konsultasi: dokter lain dan orang tua lain ditolak", () => {
@@ -166,14 +235,23 @@ test("pesan konsultasi: ditolak setelah konsultasi ditutup", () => {
 // ---------- Koreksi peran: akun dari admin ----------
 
 test("akun dari admin: dokter mandiri dan orang tua tidak punya facility_id", () => {
-  assert.deepEqual(a.aturAkunAdmin("dokter", "fspkmdago000001"), { facility_id: "" });
-  assert.deepEqual(a.aturAkunAdmin("orang_tua", "fspkmdago000001"), { facility_id: "" });
-  assert.deepEqual(a.aturAkunAdmin("dokter", ""), { facility_id: "" });
+  assert.equal(a.aturAkunAdmin("dokter", "fspkmdago000001", "aktif").facility_id, "");
+  assert.equal(a.aturAkunAdmin("orang_tua", "fspkmdago000001", "aktif").facility_id, "");
+  assert.equal(a.aturAkunAdmin("dokter", "", "aktif").facility_id, "");
 });
 
 test("akun dari admin: petugas wajib terhubung ke fasilitas", () => {
-  assert.deepEqual(a.aturAkunAdmin("petugas", "fspkmdago000001"), { facility_id: "fspkmdago000001" });
-  assert.match(a.aturAkunAdmin("petugas", "").error, /wajib dihubungkan/);
+  assert.equal(a.aturAkunAdmin("petugas", "fspkmdago000001", "aktif").facility_id, "fspkmdago000001");
+  assert.match(a.aturAkunAdmin("petugas", "", "aktif").error, /wajib dihubungkan/);
+});
+
+test("verifikasi admin: status kosong menjadi aktif, menolak wajib alasan", () => {
+  assert.deepEqual(a.aturAkunAdmin("dokter", "", ""), { status_akun: "aktif", alasan_penolakan: "", facility_id: "" });
+  assert.match(a.aturAkunAdmin("dokter", "", "ditolak", " ").error, /alasan_penolakan/);
+  assert.equal(a.aturAkunAdmin("dokter", "", "ditolak", "STR tidak terbaca").alasan_penolakan, "STR tidak terbaca");
+  // Alasan lama dikosongkan saat akun diaktifkan kembali
+  assert.equal(a.aturAkunAdmin("dokter", "", "aktif", "STR tidak terbaca").alasan_penolakan, "");
+  assert.match(a.aturAkunAdmin("dokter", "", "diblokir").error, /status_akun harus/);
 });
 
 test("admin bukan role di users", () => {
@@ -209,7 +287,7 @@ test("pembayaran simulasi: metode boleh dipilih bebas di antara yang tersedia, t
     assert.equal(a.cekPembayaran("orang_tua", diterima, { ...diterima, payment_method: m, payment_status: "lunas" }), null, m);
   }
   const tanpaBiaya = kunjungan({ status: "diterima", fee: 0 });
-  assert.match(a.cekPembayaran("orang_tua", tanpaBiaya, { ...tanpaBiaya, payment_method: "tunai", payment_status: "lunas" }), /Biaya kunjungan belum ditentukan/);
+  assert.match(a.cekPembayaran("orang_tua", tanpaBiaya, { ...tanpaBiaya, payment_method: "tunai", payment_status: "lunas" }), /Biaya kunjungan belum dicantumkan/);
 });
 
 test("pembayaran simulasi: bisa dibayar setelah selesai, tidak bisa saat ditolak atau dibatalkan", () => {
@@ -256,4 +334,117 @@ test("dokter melihat alamat lengkap home service hanya setelah ia menerima", () 
   assert.deepEqual(a.bidangTersembunyi("home_visits", "dokter", { doctor: "d2", authId: "d1" }), ["address"]);
   assert.deepEqual(a.bidangTersembunyi("home_visits", "dokter", { doctor: "d1", authId: "d1" }), []);
   assert.deepEqual(a.bidangTersembunyi("home_visits", "orang_tua", { doctor: "", authId: "p1" }), []);
+});
+
+// ---------- Penghubungan anak ke faskes ----------
+
+test("pengajuan faskes: pengajuan menunggu sebelumnya dibatalkan, hubungan diterima tetap", () => {
+  const daftar = [
+    { id: "a", facility_id: "fspkmdago000001", status: "diterima" },
+    { id: "b", facility_id: "fspkmsekeloa001", status: "menunggu" },
+    { id: "c", facility_id: "fspkmsekeloa001", status: "ditolak" },
+  ];
+  assert.deepEqual(a.rencanaPengajuan(daftar, "fspkmtamansari1"), { batalkan: ["b"] });
+});
+
+test("pengajuan faskes: anak yang sudah diterima di fasilitas yang sama tidak bisa mengajukan lagi", () => {
+  const daftar = [{ id: "a", facility_id: "fspkmdago000001", status: "diterima" }];
+  assert.match(a.rencanaPengajuan(daftar, "fspkmdago000001").error, /sudah terhubung/);
+  // Setelah dilepas boleh mengajukan lagi
+  assert.deepEqual(a.rencanaPengajuan([{ id: "a", facility_id: "fspkmdago000001", status: "dilepas" }], "fspkmdago000001"), { batalkan: [] });
+});
+
+test("pengajuan faskes diterima: hubungan lain dilepas, pengajuan lain dibatalkan", () => {
+  const daftar = [
+    { id: "lama", facility_id: "x", status: "diterima" },
+    { id: "baru", facility_id: "y", status: "menunggu" },
+    { id: "lain", facility_id: "z", status: "menunggu" },
+  ];
+  assert.deepEqual(a.akibatDiterima(daftar, "baru"), { dilepas: ["lama"], dibatalkan: ["lain"] });
+});
+
+test("pengajuan faskes: alur status petugas dan orang tua", () => {
+  assert.equal(a.cekTransisi("facility_links", "petugas", "menunggu", "diterima"), null);
+  assert.equal(a.cekTransisi("facility_links", "petugas", "menunggu", "ditolak"), null);
+  assert.ok(a.cekTransisi("facility_links", "petugas", "diterima", "dilepas"));
+  assert.equal(a.cekTransisi("facility_links", "orang_tua", "menunggu", "dibatalkan"), null);
+  assert.equal(a.cekTransisi("facility_links", "orang_tua", "diterima", "dilepas"), null);
+  assert.ok(a.cekTransisi("facility_links", "orang_tua", "menunggu", "diterima"));
+  assert.ok(a.cekTransisi("facility_links", "dokter", "menunggu", "diterima"));
+});
+
+test("pengajuan faskes: petugas wajib alasan saat menolak; orang tua hanya boleh mengubah status", () => {
+  assert.match(a.cekAlasanTolak("facility_links", "menunggu", "ditolak", ""), /alasan/);
+  assert.equal(a.cekAlasanTolak("facility_links", "menunggu", "ditolak", "Bukan wilayah kerja"), null);
+  assert.ok(a.cekBidangUbah("facility_links", "orang_tua", ["facility_id"]));
+  assert.equal(a.cekBidangUbah("facility_links", "petugas", ["status", "alasan"]), null);
+  assert.deepEqual(a.bidangTersembunyi("facility_links", "petugas", {}), ["parent"]);
+});
+
+// ---------- Memindahkan jadwal ----------
+
+test("pindah jadwal: hanya selama menunggu atau dikonfirmasi, tanpa perubahan status, harus punya layanan", () => {
+  assert.equal(a.cekPindahJadwal("menunggu", "menunggu", "lyn"), null);
+  assert.equal(a.cekPindahJadwal("dikonfirmasi", "dikonfirmasi", "lyn"), null);
+  assert.match(a.cekPindahJadwal("selesai", "selesai", "lyn"), /menunggu atau dikonfirmasi/);
+  assert.match(a.cekPindahJadwal("menunggu", "dibatalkan", "lyn"), /digabung/);
+  assert.match(a.cekPindahJadwal("menunggu", "menunggu", ""), /tanpa layanan/);
+});
+
+test("layanan rutin dan jam layanan bisa diubah petugas; dokter mengubah jadwal praktiknya", () => {
+  assert.equal(a.cekBidangUbah("facility_services", "petugas", ["layanan_rutin"]), null);
+  assert.equal(a.cekBidangUbah("service_hours", "petugas", ["jam_mulai", "kuota"]), null);
+  assert.ok(a.cekBidangUbah("service_hours", "petugas", ["service"]));
+  assert.ok(a.cekBidangUbah("service_hours", "dokter", ["doctor"]));
+  assert.ok(a.cekBidangUbah("service_hours", "orang_tua", ["kuota"]));
+});
+
+// ---------- Jadwal wajib dan ukur mandiri ----------
+
+const st = (status, konfirmasi_orang_tua = "belum") => ({ status, konfirmasi_orang_tua });
+
+test("jadwal wajib: orang tua tidak bisa membatalkan, hanya konfirmasi hadir", () => {
+  assert.match(a.cekUbahJadwalJenis("orang_tua", "wajib", st("dikonfirmasi"), st("dibatalkan")), /tidak bisa dibatalkan orang tua/);
+  assert.equal(a.cekUbahJadwalJenis("orang_tua", "wajib", st("dikonfirmasi"), st("dikonfirmasi", "hadir")), null);
+  assert.match(a.cekUbahJadwalJenis("orang_tua", "wajib", st("dikonfirmasi", "hadir"), st("dikonfirmasi", "belum")), /tidak bisa ditarik/);
+  assert.match(a.cekUbahJadwalJenis("orang_tua", "wajib", st("menunggu"), st("menunggu", "hadir")), /dikonfirmasi/);
+  // Tanpa perubahan status (misalnya hanya pindah slot) boleh
+  assert.equal(a.cekUbahJadwalJenis("orang_tua", "wajib", st("dikonfirmasi"), st("dikonfirmasi")), null);
+});
+
+test("jadwal wajib: petugas bisa membatalkan atau menyelesaikan, tidak mengisi konfirmasi hadir", () => {
+  assert.equal(a.cekUbahJadwalJenis("petugas", "wajib", st("dikonfirmasi"), st("dibatalkan")), null);
+  assert.equal(a.cekUbahJadwalJenis("petugas", "wajib", st("dikonfirmasi"), st("selesai")), null);
+  assert.ok(a.cekUbahJadwalJenis("petugas", "wajib", st("selesai"), st("dikonfirmasi")));
+  assert.ok(a.cekUbahJadwalJenis("petugas", "wajib", st("dikonfirmasi"), st("selesai_mandiri")));
+  assert.match(a.cekUbahJadwalJenis("petugas", "wajib", st("dikonfirmasi"), st("dikonfirmasi", "hadir")), /orang tua/);
+});
+
+test("jadwal tambahan: aturan lama berlaku, tanpa konfirmasi hadir; petugas tidak membatalkan", () => {
+  assert.equal(a.cekUbahJadwalJenis("orang_tua", "tambahan", st("menunggu", ""), st("dibatalkan", "")), null);
+  assert.match(a.cekUbahJadwalJenis("orang_tua", "tambahan", st("dikonfirmasi", ""), st("dikonfirmasi", "hadir")), /hanya untuk jadwal wajib/);
+  assert.ok(a.cekUbahJadwalJenis("petugas", "tambahan", st("dikonfirmasi", ""), st("dibatalkan", "")));
+  assert.ok(a.cekUbahJadwalJenis("dokter", "wajib", st("dikonfirmasi"), st("selesai")));
+});
+
+const JW = { child: "anak1", jenis: "wajib", status: "dikonfirmasi", facility_id: "fspkmdago000001", bulan_wajib: "2026-12" };
+const infoOT = { peran: "orang_tua", child: "anak1", facility_auth: "", tanggal_ukur: "2026-12-12" };
+
+test("sumber pengukuran orang tua: catatan_orang_tua tanpa jadwal, mandiri untuk jadwal wajib", () => {
+  assert.deepEqual(a.tentukanSumberUkur(infoOT, null), { sumber: "catatan_orang_tua" });
+  assert.deepEqual(a.tentukanSumberUkur(infoOT, JW), { sumber: "mandiri" });
+  assert.match(a.tentukanSumberUkur(infoOT, { ...JW, jenis: "tambahan" }).error, /hanya untuk jadwal pemeriksaan wajib/);
+  assert.match(a.tentukanSumberUkur(infoOT, { ...JW, child: "anak2" }).error, /bukan untuk anak/);
+  assert.match(a.tentukanSumberUkur(infoOT, { ...JW, status: "selesai_mandiri" }).error, /sudah selesai/);
+  assert.match(a.tentukanSumberUkur({ ...infoOT, tanggal_ukur: "2026-11-30" }, JW).error, /bulan jadwal wajib/);
+});
+
+test("sumber pengukuran petugas: faskes, hanya lewat jadwal dikonfirmasi di fasilitasnya", () => {
+  const infoP = { peran: "petugas", child: "anak1", facility_auth: "fspkmdago000001", tanggal_ukur: "2026-12-14" };
+  assert.deepEqual(a.tentukanSumberUkur(infoP, JW), { sumber: "faskes" });
+  assert.deepEqual(a.tentukanSumberUkur(infoP, { ...JW, jenis: "tambahan" }), { sumber: "faskes" });
+  assert.match(a.tentukanSumberUkur(infoP, null).error, /lewat jadwal/);
+  assert.match(a.tentukanSumberUkur({ ...infoP, facility_auth: "fspkmsekeloa001" }, JW).error, /bukan di fasilitas/);
+  assert.match(a.tentukanSumberUkur(infoP, { ...JW, status: "menunggu" }).error, /dikonfirmasi/);
+  assert.match(a.tentukanSumberUkur({ ...infoP, peran: "dokter" }, JW).error, /tidak bisa menambah/);
 });

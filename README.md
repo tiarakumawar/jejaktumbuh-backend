@@ -111,7 +111,8 @@ setelah gateway sehat. Batas memori dan CPU tidak berubah.
 
 ### Cache singkat di gateway
 
-`GET /api/articles` dan `GET /api/facilities` di-cache 30 detik oleh Nginx. Request yang sama dalam
+`GET /api/articles`, `GET /api/facilities`, dan `GET /api/panduan-ukur` di-cache 30 detik oleh Nginx.
+Slot, daftar dokter, dan layanan fasilitas sengaja **tidak** di-cache supaya sisa kuota selalu terbaru. Request yang sama dalam
 30 detik dijawab gateway tanpa menyentuh PocketBase. Header `X-Cache-Status` menunjukkan `MISS`
 (dari PocketBase) atau `HIT` (dari cache). Kunci cache memuat header `Origin` supaya header CORS
 tetap benar, request ber-token tidak memakai cache, dan kalau PocketBase sedang restart salinan
@@ -168,58 +169,106 @@ Semua endpoint daftar memakai format PocketBase `{ page, perPage, totalItems, to
 | GET | `/api/articles/:id` | - | detail artikel |
 | GET | `/api/facilities` | - | daftar fasilitas |
 | GET | `/api/facilities/:id` | - | detail fasilitas |
-| POST | `/api/auth/records` | - | daftar akun `{ name, email, password, passwordConfirm }` |
+| POST | `/api/auth/records` | - | daftar akun `{ name, email, password, passwordConfirm, role }`; petugas + `facility_id`, dokter + profil dokter |
 | POST | `/api/auth/auth-with-password` | - | login `{ identity, password }` → `{ token, record }` |
 | POST | `/api/auth/auth-refresh` | Bearer | perpanjang token |
 | GET | `/api/children` | Bearer | daftar anak yang boleh dilihat (lihat matriks akses) |
-| POST | `/api/children` | Bearer | `{ name, birth_date, sex: "L" atau "P" }` |
+| POST | `/api/children` | Bearer | `{ name, birth_date, sex: "L" atau "P" }`; `facility_id` ditolak `403` (pakai `/api/facility-links`) |
 | GET / PATCH / DELETE | `/api/children/:id` | Bearer | lihat, ubah, atau hapus profil anak sendiri |
 | GET | `/api/measurements` | Bearer | riwayat pengukuran anak milik akun |
-| POST | `/api/measurements` | Bearer | `{ child, measured_at, weight_kg, height_cm }` → hasil penilaian |
+| POST | `/api/measurements` | Bearer | `{ child, measured_at, weight_kg, height_cm, appointment? }` → hasil penilaian; `sumber` diisi server |
 | GET / PATCH / DELETE | `/api/measurements/:id` | Bearer | lihat, ubah (status dihitung ulang), atau hapus |
-| GET / PATCH | `/api/auth/records/:id` | Bearer | edit profil sendiri `{ name, phone, address }` atau ganti kata sandi `{ oldPassword, password, passwordConfirm }` |
+| GET / PATCH | `/api/auth/records/:id` | Bearer | edit profil sendiri `{ name, phone, address }` (dokter juga profil dokter) atau ganti kata sandi `{ oldPassword, password, passwordConfirm }` |
+| GET / POST | `/api/facility-links` | Bearer | pengajuan penghubungan anak ke faskes; orang tua mengajukan `{ child, facility_id }` |
+| GET / PATCH | `/api/facility-links/:id` | Bearer | petugas menerima/menolak (wajib `alasan`); orang tua membatalkan atau melepas |
 | GET | `/api/facility-services` | - | layanan fasilitas yang ditambahkan petugas (filter `facility_id='...'`) |
-| POST / PATCH / DELETE | `/api/facility-services[/:id]` | Bearer (petugas) | tambah, ubah, hapus layanan fasilitasnya sendiri `{ name, schedule, fee }` |
-| GET / POST | `/api/appointments` | Bearer | daftar jadwal; orang tua membuat `{ child, facility_id, service, scheduled_at, notes }` |
-| GET / PATCH | `/api/appointments/:id` | Bearer | petugas mengonfirmasi/menolak/menyelesaikan, orang tua membatalkan |
-| GET / POST | `/api/home-visits` | Bearer | daftar pesanan; orang tua memesan `{ child, area, address, scheduled_at, complaint }` (`area` = alamat kasar untuk dokter) |
-| GET / PATCH | `/api/home-visits/:id` | Bearer | dokter menerima (dengan `fee`), menolak, menyelesaikan; orang tua membatalkan atau membayar (simulasi) |
-| GET / POST | `/api/consultations` | Bearer | daftar konsultasi; orang tua membuka `{ child, topic, question }` |
+| POST / PATCH / DELETE | `/api/facility-services[/:id]` | Bearer (petugas) | tambah, ubah, hapus layanan fasilitasnya sendiri `{ name, schedule, fee, layanan_rutin }` |
+| GET | `/api/service-hours` | - | jam layanan fasilitas dan jadwal praktik dokter (WIB) |
+| POST / PATCH / DELETE | `/api/service-hours[/:id]` | Bearer (petugas, dokter) | `{ service?, hari, jam_mulai, jam_selesai, durasi_slot_menit, kuota }` |
+| GET | `/api/service-slots?service=ID&from=&to=` | - | slot tersedia satu layanan (bawaan 14 hari, maks 31 hari) |
+| GET | `/api/doctors?konsultasi=1&home_service=1` | - | dokter aktif, profil publik saja |
+| GET | `/api/doctors/:id/slots?from=&to=` | - | slot home service tersedia seorang dokter |
+| GET / POST | `/api/appointments` | Bearer | daftar jadwal; orang tua membuat jadwal tambahan `{ child, facility_id, service, scheduled_at, notes }`, petugas membuat jadwal wajib `{ child, service, scheduled_at }` |
+| GET / PATCH | `/api/appointments/:id` | Bearer | status, pindah (`scheduled_at`), konfirmasi hadir (`konfirmasi_orang_tua: "hadir"`) |
+| GET | `/api/next-checkup?child=ID` | Bearer (orang tua) | jadwal wajib berikutnya, aksi yang tersedia, tautan slot pindah |
+| GET | `/api/panduan-ukur?usia_bulan=` | - | panduan menimbang dan mengukur dengan sumber resmi |
+| GET / POST | `/api/home-visits` | Bearer | daftar pesanan; orang tua memesan `{ child, assigned_doctor, area, address, scheduled_at, complaint }` (`area` = alamat kasar untuk dokter) |
+| GET / PATCH | `/api/home-visits/:id` | Bearer | dokter terpilih menerima, menolak, menyelesaikan; orang tua membatalkan atau membayar (simulasi) |
+| GET / POST | `/api/consultations` | Bearer | daftar konsultasi; orang tua membuka `{ child, doctor, topic, question }` |
 | GET / PATCH | `/api/consultations/:id` | Bearer | lihat atau tutup `{ status: "ditutup" }` |
 | GET / POST | `/api/consultation-messages` | Bearer | pesan dalam utas (filter `consultation='...'`, `sort=created`) |
 | GET / POST | `/api/snack-logs` | Bearer | riwayat jajan; orang tua mencatat `{ child, eaten_at, name, serving_size, serving_unit, portions, gula_g, natrium_mg, lemak_g, cekjajan_result }` |
 | GET / PATCH / DELETE | `/api/snack-logs/:id` | Bearer | lihat (orang tua, dokter terkait), ubah atau hapus (orang tua) |
 | GET | `/api/snack-summary?child=ID&from=&to=` | Bearer | ringkasan gula, natrium, lemak dari jajanan satu anak (bawaan 7 hari terakhir) |
 
-Profil anak juga punya field `facility_id` (opsional, fasilitas tempat anak terdaftar). Nilainya dicek
-ke recommendation-service, lalu `facility_name` diisi server.
+Profil anak punya field `facility_id` (faskes yang terhubung). Mulai kontrak 1.4.0 field ini **tidak bisa
+dikirim** lewat `POST`/`PATCH /api/children` (`403`): orang tua mengajukan lewat `/api/facility-links`,
+dan `facility_id` serta `facility_name` diisi server setelah petugas faskes menerima.
 
 ### Peran pengguna dan alur layanan
 
 Ada empat aktor. **Admin bukan role di `users`**: admin adalah superuser PocketBase yang bekerja lewat
-dashboard (tidak dibuka di gateway, hanya dari jaringan lokal) dan satu-satunya yang membuat akun
-petugas dan dokter. Role di `users` hanya tiga:
+dashboard (tidak dibuka di gateway, hanya dari jaringan lokal) dan satu-satunya yang memverifikasi
+akun dokter dan petugas. Role di `users` ada tiga dan dipilih saat daftar:
 
 | Peran | Cara mendapat akun | Bisa |
 |---|---|---|
-| admin (superuser, bukan role) | `pocketbase superuser upsert` di server | membuat akun petugas dan dokter, mengelola artikel dan fasilitas lewat dashboard |
-| `orang_tua` | daftar sendiri lewat aplikasi (role apa pun yang dikirim selalu diganti `orang_tua`) | data anak dan pengukuran, membuat jadwal, memesan home service, membuka konsultasi |
-| `petugas` | dibuat admin, terhubung ke satu fasilitas lewat `facility_id` | mengelola layanan fasilitasnya, melihat dan mengubah status jadwal di fasilitasnya |
-| `dokter` | dibuat admin; mandiri, tidak terikat fasilitas | menerima/menolak/menyelesaikan home service, membalas dan menutup konsultasi |
+| admin (superuser, bukan role) | `pocketbase superuser upsert` di server | memverifikasi akun dokter dan petugas (`status_akun`), mengelola artikel dan fasilitas lewat dashboard |
+| `orang_tua` | daftar sendiri (tanpa `role` juga dianggap orang tua); langsung `aktif` | data anak dan pengukuran, penghubungan faskes, jadwal, home service, konsultasi |
+| `petugas` | daftar dengan `role: "petugas"` dan `facility_id` valid; `menunggu_verifikasi` sampai admin menyetujui | pengajuan faskes, jadwal, layanan, dan jam layanan di fasilitasnya |
+| `dokter` | daftar dengan `role: "dokter"` dan profil dokter; `menunggu_verifikasi` sampai admin menyetujui | profil publik, jadwal praktik, home service dan konsultasi yang memilih dirinya |
 
-`role` dan `facility_id` hanya bisa diubah admin: saat daftar, nilai kiriman pengguna ditimpa
-(`orang_tua`, tanpa fasilitas); saat edit profil, perubahannya ditolak `403`. Untuk akun dari admin,
-hook mewajibkan petugas punya `facility_id` yang ada di recommendation-service dan mengosongkan
-`facility_id` dokter. Cara membuat akun petugas dan dokter ada di
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#peran-dan-akun).
+**Status akun** (`status_akun`): `aktif`, `menunggu_verifikasi`, atau `ditolak` (dengan
+`alasan_penolakan`). Akun yang belum aktif tetap bisa login dan membaca profilnya, tetapi semua aksi
+peran ditolak `403` dengan pesan "Akunmu masih menunggu verifikasi admin." atau alasan penolakannya.
+`role`, `facility_id`, `status_akun`, dan `alasan_penolakan` dikunci untuk pengguna (`403` saat edit
+profil). Profil dokter (`spesialisasi`, `keterangan`, `area_layanan`, `biaya_home_service`,
+`terima_konsultasi`, `terima_home_service`) hanya bisa diisi akun dokter. Cara admin memverifikasi
+akun ada di [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#peran-dan-akun).
 
 | Data | Status dan siapa yang boleh mengubah |
 |---|---|
-| Jadwal pemeriksaan | `menunggu` → `dikonfirmasi` atau `ditolak` → (`dikonfirmasi`) `selesai` atau `ditolak` oleh petugas fasilitas itu; menolak wajib mengisi alasan (`status_note`). Orang tua hanya membatalkan (`menunggu`/`dikonfirmasi` → `dibatalkan`). |
-| Home service | dokter: `menunggu` → `diterima` (wajib isi biaya) atau `ditolak`, `diterima` → `selesai`. Orang tua: membatalkan hanya selama `menunggu`, atau membayar setelah diterima. Pesanan yang diterima menjadi milik dokter itu (`doctor`); yang menolak dicatat di `rejected_by`. |
-| Konsultasi | `terbuka` → `ditangani` (otomatis saat dokter pertama membalas) → `ditutup` (orang tua pemilik atau dokter penangan). Pesan ke konsultasi yang ditutup ditolak. |
+| Penghubungan faskes (`facility_links`) | orang tua mengajukan (`menunggu`); petugas faskes itu → `diterima` atau `ditolak` (wajib `alasan`). Orang tua: `menunggu` → `dibatalkan`, `diterima` → `dilepas`. Satu faskes aktif per anak: pengajuan baru membatalkan pengajuan menunggu sebelumnya; hubungan lama tetap berlaku sampai yang baru diterima, lalu otomatis `dilepas`. Saat dilepas, jadwal wajib mendatang di faskes itu dibatalkan sistem. |
+| Jadwal tambahan | dibuat orang tua (`menunggu`); petugas: → `dikonfirmasi`/`ditolak` (wajib alasan) → `selesai`. Orang tua: membatalkan atau memindah selama `menunggu`/`dikonfirmasi` (yang dikonfirmasi kembali `menunggu` setelah dipindah). |
+| Jadwal wajib | dibuat sistem tiap hari (cron) atau petugas, langsung `dikonfirmasi` dengan `konfirmasi_orang_tua: belum`. Orang tua tidak bisa membatalkan; pilihannya konfirmasi hadir, pindah slot, atau ukur mandiri (→ `selesai_mandiri`). Petugas: memindah (konfirmasi direset), membatalkan, atau mencatat pengukuran faskes (→ `selesai`). |
+| Home service | orang tua memilih dokter dan slot; dokter terpilih: `menunggu` → `diterima` atau `ditolak`, `diterima` → `selesai`. Orang tua: membatalkan selama `menunggu`, atau membayar setelah diterima. |
+| Konsultasi | orang tua memilih dokter; `terbuka` → `ditangani` (otomatis saat dokter itu pertama membalas) → `ditutup` (orang tua pemilik atau dokter itu). Pesan ke konsultasi yang ditutup ditolak. |
 
-**Pembayaran home service hanya simulasi:** biaya diisi dokter, orang tua memilih metode
+**Slot layanan.** Jam layanan (`service_hours`) per hari dalam WIB, dengan `durasi_slot_menit` dan
+`kuota` per slot. `POST /api/appointments` dan `POST /api/home-visits` wajib memakai `scheduled_at`
+tepat di awal slot yang tersedia (sesuai jam, belum lewat, kuota belum penuh); pemindahan jadwal
+diperiksa ulang. Kalau dua pemesanan masuk bersamaan dan melewati kuota, yang kalah dibalas `409`.
+Slot dibaca dari `/api/service-slots` (layanan) atau `/api/doctors/:id/slots` (dokter). Hari libur
+nasional belum diperhitungkan; petugas bisa memindah atau membatalkan jadwal di hari libur.
+
+**Jadwal wajib otomatis.** `cronAdd("jadwal_wajib_bulanan", "0 18 * * *")` berjalan sekali sehari pukul
+01:00 WIB. Untuk setiap anak yang terhubung ke faskes yang punya layanan rutin (`layanan_rutin = true`),
+sistem memastikan ada satu jadwal wajib untuk bulan ini (kalau masih ada slot mulai besok) dan satu
+untuk bulan depan, di slot tersedia pertama. Jadwal yang dibatalkan petugas tetap dihitung, jadi tidak
+dibuat ulang. Indeks unik `(child, facility_id, bulan_wajib)` mencegah duplikat.
+
+> **Keputusan tim:** frekuensi pemeriksaan wajib adalah **sebulan sekali** (`FREKUENSI_BULAN = 1` di
+> `growth-service/pb_hooks/jadwal_wajib.js`). Ini keputusan tim JejakTumbuh untuk aplikasi, mengikuti
+> anjuran umum Buku KIA 2024 ("Bawa anak ke Posyandu/Fasilitas Kesehatan setiap bulan untuk memantau
+> pertumbuhan"), bukan jadwal klinis per usia. Mengubahnya cukup mengganti konstanta itu.
+
+**Sumber pengukuran** (`measurements.sumber`, diisi server): `faskes` (dicatat petugas lewat jadwal di
+fasilitasnya; tidak bisa diubah atau dihapus orang tua), `mandiri` (ukur mandiri untuk jadwal wajib),
+dan `catatan_orang_tua` (pengukuran biasa tanpa jadwal). Petugas membaca pengukuran yang terhubung ke
+jadwal di fasilitasnya, termasuk hasil ukur mandiri.
+
+**Panduan ukur mandiri** (`GET /api/panduan-ukur`) diringkas dari Permenkes RI No. 2 Tahun 2020
+(posisi ukur dan koreksi 0,7 cm), Petunjuk Teknis Pemantauan Pertumbuhan Kemenkes 2025 (langkah
+menimbang dan mengukur), dan Buku KIA 2024. Setiap bagian mencantumkan sumbernya. Bagian yang belum
+punya sumber resmi (langkah teknis untuk usia 5-18 tahun, dan cara mengukur di rumah tanpa alat
+standar) dicatat di `todo` dan sengaja tidak diisi. Catatan: `measurements` belum menyimpan posisi ukur
+dan belum menerapkan koreksi 0,7 cm secara otomatis.
+
+**Biaya 0 berarti belum dicantumkan, bukan gratis.** Berlaku untuk `facility_services.fee` dan
+`biaya_home_service` dokter. Respons memuat `fee_keterangan` atau `biaya_keterangan` berisi
+"Biaya belum dicantumkan". Home service ke dokter yang belum mencantumkan biaya tidak bisa dibayar.
+
+**Pembayaran home service hanya simulasi:** biaya diambil dari profil dokter saat pesanan dibuat, orang tua memilih metode
 (`transfer_bank`, `e_wallet`, `tunai`), status menjadi `lunas` dan `paid_at` diisi server. Tidak ada
 payment gateway dan tidak ada nomor kartu atau rekening yang disimpan.
 
@@ -239,19 +288,26 @@ Dipakai untuk semua rule collection (`listRule`, `viewRule`, `createRule`, `upda
 
 | Aktor | Boleh | Tidak boleh |
 |---|---|---|
-| Tamu (tanpa token) | baca artikel, fasilitas, dan layanan fasilitas; daftar (selalu `orang_tua`); login | semua endpoint lain, termasuk profil akun (`401` dari gateway) |
-| Orang tua | profil sendiri kecuali `role` dan `facility_id`; CRUD anak dan pengukuran miliknya; CRUD riwayat jajan anaknya dan lihat ringkasannya; buat jadwal dan batalkan selama `menunggu` atau `dikonfirmasi`; pesan home service, batalkan sebelum diterima, bayar simulasi setelah diterima; buka, balas, dan tutup konsultasi miliknya | data milik orang lain (`404`); mengubah `role`/`facility_id`, mengonfirmasi jadwal sendiri, membatalkan home service yang sudah diterima (`403`) |
-| Petugas | profil sendiri kecuali `role` dan `facility_id`; jadwal di `facility_id`-nya saja: ubah status ke `dikonfirmasi`, `ditolak` (wajib alasan di `status_note`), atau `selesai`; data dasar anak yang punya jadwal di fasilitasnya (nama, jenis kelamin, `usia_bulan`, `pengukuran_terakhir`); CRUD layanan untuk `facility_id`-nya saja | riwayat jajan, home service, konsultasi, jadwal dan layanan fasilitas lain, anak tanpa jadwal di fasilitasnya, pengukuran langsung (`404`); mengubah atau menghapus anak, menambah pengukuran, membatalkan jadwal (`403`) |
-| Dokter | profil sendiri kecuali `role`; pesanan home service yang `menunggu` (hanya alamat kasar `area`) dan yang ia terima (alamat lengkap terlihat setelah ia menerima); terima, tolak, selesaikan; konsultasi yang `terbuka` dan belum diambil, ambil (dengan membalas), balas, dan tutup konsultasi yang ia tangani; baca anak, pengukuran, status gizi, dan riwayat jajan (termasuk ringkasan) hanya untuk anak yang terkait pesanan yang ia terima atau konsultasi yang ia tangani | anak yang tidak terkait, pesanan dokter lain, konsultasi yang diambil dokter lain, jadwal pemeriksaan (`404`); mengubah data anak, pengukuran, riwayat jajan, atau status pembayaran (`403`) |
-| Admin | superuser PocketBase lewat dashboard (bukan role); satu-satunya yang membuat akun petugas dan dokter | dashboard tidak dibuka di gateway (`404`) |
+| Tamu (tanpa token) | baca artikel, fasilitas, layanan fasilitas, jam layanan, slot, daftar dokter, panduan ukur; daftar (pilih `orang_tua`, `dokter`, atau `petugas`); login | semua endpoint lain, termasuk profil akun (`401` dari gateway) |
+| Akun belum aktif (`menunggu_verifikasi`/`ditolak`) | login, membaca dan mengubah profil sendiri (kecuali field terkunci) | semua aksi peran (`403` "Akunmu masih menunggu verifikasi admin." atau alasan penolakan) |
+| Orang tua | profil sendiri kecuali `role`/`facility_id`/`status_akun`; CRUD anak (tanpa `facility_id`); pengukuran miliknya (kecuali sumber `faskes`); CRUD riwayat jajan dan ringkasannya; ajukan, batalkan, lepas penghubungan faskes; jadwal tambahan: buat, pindah, batalkan; jadwal wajib: konfirmasi hadir, pindah, ukur mandiri; home service dan konsultasi dengan dokter pilihan, bayar simulasi | data milik orang lain (`404`); field terkunci, `facility_id` anak, membatalkan jadwal wajib, mengubah pengukuran faskes, membatalkan home service yang sudah diterima (`403`) |
+| Petugas | profil sendiri kecuali field terkunci; pengajuan faskes ke fasilitasnya (terima, tolak dengan alasan); data dasar anak yang terhubung atau berjadwal di fasilitasnya (nama, jenis kelamin, `usia_bulan`, `pengukuran_terakhir`); jadwal di fasilitasnya: konfirmasi, tolak, selesai, pindah, buat dan batalkan jadwal wajib; mencatat pengukuran lewat jadwal di fasilitasnya dan membaca pengukuran yang terhubung ke jadwal di fasilitasnya; CRUD layanan dan jam layanan fasilitasnya | riwayat jajan, home service, konsultasi, data fasilitas lain, anak yang tidak terhubung (`404`); mengubah atau menghapus anak, pengukuran tanpa jadwal (`403`/`400`) |
+| Dokter | profil sendiri termasuk profil dokter; jadwal praktik (`service_hours` miliknya); pesanan home service yang memilih dirinya (alamat lengkap terlihat setelah ia menerima): terima, tolak, selesaikan; konsultasi yang memilih dirinya: balas, tutup; baca anak, pengukuran, status gizi, dan riwayat jajan hanya untuk anak dari pesanan yang ia terima atau konsultasinya | pesanan atau konsultasi untuk dokter lain, anak yang tidak terkait, jadwal pemeriksaan (`404`); mengubah data anak, pengukuran, riwayat jajan, biaya, atau status pembayaran (`403`) |
+| Admin | superuser PocketBase lewat dashboard (bukan role); memverifikasi akun dokter dan petugas | dashboard tidak dibuka di gateway (`404`) |
 
 Catatan penerapan:
 - Pesanan home service yang ditolak dicatat di `rejected_by`, bukan `doctor`, jadi dokter yang
   menolak tetap bisa melihat pesanan itu tetapi tidak mendapat akses ke data anak.
 - Field yang disembunyikan (data selain data dasar untuk petugas, alamat lengkap untuk dokter sebelum
   menerima) dihapus dari respons oleh hook `onRecordEnrich`.
-- Perubahan rule ini ada di migrasi `1796601300_matriks_akses.js` (dengan fungsi down yang
-  mengembalikan rule lama).
+- Perubahan rule ini ada di migrasi `1796601300_matriks_akses.js`, lalu diperbarui oleh migrasi
+  `1796601500` sampai `1796602100` (status akun, penghubungan faskes, slot layanan, profil dokter,
+  home service dan konsultasi memilih dokter, jadwal wajib). Semuanya punya fungsi down.
+- Data lama saat migrasi: anak yang dulu punya `facility_id` menjadi pengajuan `menunggu` dan
+  `facility_id`-nya dikosongkan (anak demo Raka dan Salsa langsung `diterima` di UPTD Puskesmas Dago);
+  home service `menunggu` tanpa dokter dibatalkan dengan catatan; konsultasi `terbuka` tanpa dokter
+  ditutup dengan `catatan_sistem`; jadwal lama menjadi `tambahan` dan pengukuran lama
+  `catatan_orang_tua`. Semua akun yang sudah ada menjadi `aktif`.
 
 ### Riwayat jajan dari CekJajan (MandaBita)
 
@@ -424,19 +480,23 @@ bisa dicoba langsung dari browser di https://jejaktumbuh.stei.fun/api/docs/ (spe
 | Kategori status gizi | Permenkes RI No. 2 Tahun 2020 tentang Standar Antropometri Anak, https://www.peraturan.go.id/files/bn7-2020.pdf |
 | Isi artikel | Setiap artikel mencantumkan sumbernya di field `source` (Permenkes 2/2020, Permenkes 41/2014 tentang Pedoman Gizi Seimbang, fact sheet dan pedoman WHO, serta pedoman American Academy of Pediatric Dentistry) |
 | Fasilitas kesehatan | 12 fasilitas di Kota Bandung yang dikumpulkan tim (`recommendation-service/data/facilities.json`). Jadwal dan nomor telepon dapat berubah, jadi sebaiknya dikonfirmasi ke fasilitas. ID fasilitas tetap diberikan migrasi `1796600700_id_tetap_fasilitas.js` |
-| Layanan fasilitas (`facility_services`) | Diisi petugas fasilitas lewat API. Tidak ada data layanan atau biaya contoh dari tim |
-| Jadwal, home service, konsultasi | Dibuat pengguna lewat API. Biaya home service diisi dokter dan pembayarannya hanya simulasi |
+| Layanan fasilitas (`facility_services`) | Diisi petugas fasilitas lewat API. **Data contoh** (migrasi `1796601700_slot_layanan.js`): layanan rutin "Penimbangan dan pengukuran anak" UPTD Puskesmas Dago (`lydagorutin0001`), Sen-Kam 07:30-11:00 dan Jum-Sab 07:30-10:00, slot 30 menit, kuota 5, biaya belum dicantumkan. Angka ini disepakati tim sebagai contoh, bukan jadwal resmi puskesmas |
+| Profil dan jadwal praktik dokter demo | **Data contoh** (migrasi `1796601800_profil_dokter.js`): "Dokter umum (data contoh)", Coblong, Kota Bandung, Rp150.000, Sen-Jum 15:00-18:00, slot 60 menit, kuota 1. Bukan dokter sungguhan |
+| Jadwal, home service, konsultasi | Dibuat pengguna lewat API (jadwal wajib dibuat cron). Biaya home service dari profil dokter dan pembayarannya hanya simulasi |
+| Frekuensi jadwal wajib | Keputusan tim (sebulan sekali), merujuk anjuran Buku KIA 2024, https://kesprimkom.kemkes.go.id/assets/uploads/contents/others/Buku_KIA_2024.pdf |
+| Panduan ukur mandiri (`panduan_ukur.js`) | Permenkes RI No. 2 Tahun 2020 (Lampiran BAB II, posisi ukur dan koreksi 0,7 cm); Keputusan Dirjen Kesehatan Primer dan Komunitas No. HK.02.02/B/576/2025 tentang Petunjuk Teknis Pemantauan Pertumbuhan (Lampiran 1, langkah menimbang dan mengukur); Buku KIA 2024. URL lengkap ada di respons endpoint |
 | Akun petugas dan dokter demo | Data contoh (fiktif) dari migrasi `1796600800_peran_pengguna.js` |
 | Riwayat jajan | Dicatat orang tua dari hasil penilaian CekJajan (Kelompok MandaBita); `source` = `CekJajan (MandaBita)` |
 | Batas anjuran natrium dan lemak (ringkasan jajan) | Permenkes RI No. 28 Tahun 2019 tentang Angka Kecukupan Gizi yang Dianjurkan untuk Masyarakat Indonesia, Lampiran I Tabel 1 dan 3, https://peraturan.go.id/files/bn956-2019.pdf |
 | Batas anjuran gula (ringkasan jajan) | WHO (2015), Guideline: Sugars intake for adults and children, https://www.who.int/publications/i/item/9789241549028, dikonversi dengan energi AKG 2019 |
 
 Perhitungan diuji dengan contoh dari dokumen perhitungan WHO dan nilai kolom SD tabel WHO. Aturan
-peran, matriks akses, dan perpindahan status (`aturan.js`) serta ringkasan jajan (`jajan.js`:
-perkalian porsi, rentang tanggal, usia ke batas anjuran) diuji tanpa PocketBase:
+peran, matriks akses, dan perpindahan status (`aturan.js`), ringkasan jajan (`jajan.js`), slot layanan
+(`slot.js`), jadwal wajib (`jadwal_wajib.js`), dan panduan ukur (`panduan_ukur.js`: setiap bagian
+punya sumber) diuji tanpa PocketBase:
 
 ```bash
-node --test growth-service/tests/growth.test.js growth-service/tests/aturan.test.js growth-service/tests/jajan.test.js
+node --test growth-service/tests/growth.test.js growth-service/tests/aturan.test.js growth-service/tests/jajan.test.js growth-service/tests/slot.test.js growth-service/tests/jadwal_wajib.test.js growth-service/tests/panduan_ukur.test.js
 ```
 
 ## Menjalankan
