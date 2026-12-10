@@ -97,3 +97,59 @@ test("data contoh Dago: slot Senin 7 slot, Jumat 5 slot (30 menit)", () => {
   assert.equal(s.semuaSlot(dago, { from: "2026-12-14", to: "2026-12-14" }, {}).length, 7);
   assert.equal(s.semuaSlot(dago, { from: "2026-12-18", to: "2026-12-18" }, {}).length, 5);
 });
+
+// ---- Ketersediaan dokter menurut jam konsultasi (WIB) ----
+// Jadwal contoh: Senin-Jumat 19:00-21:00 WIB = 12:00-14:00 UTC.
+const KONSUL = [1, 2, 3, 4, 5].map((hari) => ({ hari, jam_mulai: "19:00", jam_selesai: "21:00" }));
+const pada = (iso) => s.ketersediaan(KONSUL, new Date(iso));
+
+test("ketersediaan: di dalam jadwal tersedia, tanpa waktu berikutnya", () => {
+  assert.deepEqual(pada("2026-12-11T12:00:00Z"), { tersedia_sekarang: true, tersedia_berikutnya: "" }); // Jum 19:00 WIB
+  assert.deepEqual(pada("2026-12-11T13:59:59Z"), { tersedia_sekarang: true, tersedia_berikutnya: "" }); // Jum 20:59:59 WIB
+});
+
+test("ketersediaan: di luar jadwal pada hari yang sama, berikutnya nanti malam", () => {
+  assert.deepEqual(pada("2026-12-11T02:00:00Z"), { tersedia_sekarang: false, tersedia_berikutnya: "2026-12-11 12:00:00.000Z" }); // Jum 09:00 WIB
+  assert.deepEqual(pada("2026-12-11T11:59:59Z"), { tersedia_sekarang: false, tersedia_berikutnya: "2026-12-11 12:00:00.000Z" });
+});
+
+test("ketersediaan: jam selesai tidak termasuk, lalu ganti hari ke hari kerja berikutnya", () => {
+  // Kamis 21:00 WIB tepat: sudah selesai, berikutnya Jumat 19:00 WIB
+  assert.deepEqual(pada("2026-12-10T14:00:00Z"), { tersedia_sekarang: false, tersedia_berikutnya: "2026-12-11 12:00:00.000Z" });
+  // Jumat 21:30 WIB: lewati Sabtu dan Minggu, berikutnya Senin 14 Des 19:00 WIB
+  assert.deepEqual(pada("2026-12-11T14:30:00Z"), { tersedia_sekarang: false, tersedia_berikutnya: "2026-12-14 12:00:00.000Z" });
+  // Sabtu siang
+  assert.equal(pada("2026-12-12T05:00:00Z").tersedia_berikutnya, "2026-12-14 12:00:00.000Z");
+});
+
+test("ketersediaan: tengah malam WIB memakai hari WIB, bukan hari UTC", () => {
+  // Minggu 13 Des 23:59:59 WIB = 16:59:59 UTC (Minggu): berikutnya Senin 19:00 WIB
+  assert.equal(pada("2026-12-13T16:59:59Z").tersedia_berikutnya, "2026-12-14 12:00:00.000Z");
+  // Jadwal Senin 00:00-01:00 WIB = Minggu 17:00-18:00 UTC
+  const malam = [{ hari: 1, jam_mulai: "00:00", jam_selesai: "01:00" }];
+  assert.deepEqual(s.ketersediaan(malam, new Date("2026-12-13T16:59:59Z")), { tersedia_sekarang: false, tersedia_berikutnya: "2026-12-13 17:00:00.000Z" });
+  assert.deepEqual(s.ketersediaan(malam, new Date("2026-12-13T17:00:00Z")), { tersedia_sekarang: true, tersedia_berikutnya: "" });
+  // Senin 01:00 WIB lewat: berikutnya Senin minggu depan (hari yang sama, 7 hari lagi)
+  assert.deepEqual(s.ketersediaan(malam, new Date("2026-12-13T18:00:00Z")), { tersedia_sekarang: false, tersedia_berikutnya: "2026-12-20 17:00:00.000Z" });
+  // Jadwal sampai 23:59 WIB: 23:58 WIB masih tersedia
+  const larut = [{ hari: 7, jam_mulai: "22:00", jam_selesai: "23:59" }];
+  assert.equal(s.ketersediaan(larut, new Date("2026-12-13T16:58:00Z")).tersedia_sekarang, true);
+});
+
+test("ketersediaan: tanpa jadwal tidak tersedia dan tanpa waktu berikutnya", () => {
+  assert.deepEqual(s.ketersediaan([], new Date("2026-12-11T12:30:00Z")), { tersedia_sekarang: false, tersedia_berikutnya: "" });
+  assert.deepEqual(s.ketersediaan(undefined, new Date()), { tersedia_sekarang: false, tersedia_berikutnya: "" });
+});
+
+test("ketersediaan: beberapa jam dalam sehari diurutkan", () => {
+  const dua = [{ hari: 5, jam_mulai: "19:00", jam_selesai: "21:00" }, { hari: 5, jam_mulai: "07:00", jam_selesai: "08:00" }];
+  assert.equal(s.ketersediaan(dua, new Date("2026-12-10T23:00:00Z")).tersedia_berikutnya, "2026-12-11 00:00:00.000Z"); // Jum 06:00 WIB
+  assert.equal(s.ketersediaan(dua, new Date("2026-12-11T01:30:00Z")).tersedia_berikutnya, "2026-12-11 12:00:00.000Z"); // Jum 08:30 WIB
+});
+
+test("validasi jam konsultasi (tanpa slot dan kuota)", () => {
+  assert.equal(s.cekJamKonsultasi({ hari: 1, jam_mulai: "19:00", jam_selesai: "21:00" }), null);
+  assert.match(s.cekJamKonsultasi({ hari: 8, jam_mulai: "19:00", jam_selesai: "21:00" }), /Hari harus/);
+  assert.match(s.cekJamKonsultasi({ hari: 1, jam_mulai: "21:00", jam_selesai: "19:00" }), /setelah jam mulai/);
+  assert.match(s.cekJamKonsultasi({ hari: 1, jam_mulai: "7:00", jam_selesai: "09:00" }), /HH:MM/);
+});

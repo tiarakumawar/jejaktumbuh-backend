@@ -427,8 +427,8 @@ test("jadwal tambahan: aturan lama berlaku, tanpa konfirmasi hadir; petugas tida
   assert.ok(a.cekUbahJadwalJenis("dokter", "wajib", st("dikonfirmasi"), st("selesai")));
 });
 
-const JW = { child: "anak1", jenis: "wajib", status: "dikonfirmasi", facility_id: "fspkmdago000001", bulan_wajib: "2026-12" };
-const infoOT = { peran: "orang_tua", child: "anak1", facility_auth: "", tanggal_ukur: "2026-12-12" };
+const JW = { child: "anak1", jenis: "wajib", status: "dikonfirmasi", facility_id: "fspkmdago000001", bulan_wajib: "2026-12", tanggal_jadwal: "2026-12-12" };
+const infoOT = { peran: "orang_tua", child: "anak1", facility_auth: "", tanggal_ukur: "2026-12-12", hari_ini: "2026-12-12" };
 
 test("sumber pengukuran orang tua: pencatatan bebas tanpa jadwal tetap mandiri, jadwal wajib juga mandiri", () => {
   assert.deepEqual(a.tentukanSumberUkur(infoOT, null), { sumber: "mandiri" });
@@ -437,7 +437,45 @@ test("sumber pengukuran orang tua: pencatatan bebas tanpa jadwal tetap mandiri, 
   assert.match(a.tentukanSumberUkur(infoOT, { ...JW, jenis: "tambahan" }).error, /hanya untuk jadwal pemeriksaan wajib/);
   assert.match(a.tentukanSumberUkur(infoOT, { ...JW, child: "anak2" }).error, /bukan untuk anak/);
   assert.match(a.tentukanSumberUkur(infoOT, { ...JW, status: "selesai_mandiri" }).error, /sudah selesai/);
-  assert.match(a.tentukanSumberUkur({ ...infoOT, tanggal_ukur: "2026-11-30" }, JW).error, /bulan jadwal wajib/);
+});
+
+// ---- Aturan hari H: ukur sendiri untuk jadwal wajib hanya pada hari pemeriksaan (WIB) ----
+const sl = require("../pb_hooks/slot.js");
+const wib = (iso) => sl.tanggalWib(new Date(iso));
+const PESAN_H = /^Ukur sendiri untuk jadwal wajib hanya bisa dilakukan pada hari pemeriksaan\.$/;
+
+test("hari H: sehari sebelum ditolak, hari H diterima, sehari sesudah ditolak", () => {
+  const sebelum = { ...infoOT, hari_ini: "2026-12-11", tanggal_ukur: "2026-12-11" };
+  const sesudah = { ...infoOT, hari_ini: "2026-12-13", tanggal_ukur: "2026-12-13" };
+  assert.match(a.tentukanSumberUkur(sebelum, JW).error, PESAN_H);
+  assert.deepEqual(a.tentukanSumberUkur(infoOT, JW), { sumber: "mandiri" });
+  assert.match(a.tentukanSumberUkur(sesudah, JW).error, PESAN_H);
+});
+
+test("hari H: measured_at juga harus di tanggal pemeriksaan walaupun dikirim pada hari H", () => {
+  assert.match(a.tentukanSumberUkur({ ...infoOT, tanggal_ukur: "2026-12-11" }, JW).error, PESAN_H);
+  assert.match(a.tentukanSumberUkur({ ...infoOT, tanggal_ukur: "2026-12-13" }, JW).error, PESAN_H);
+  // hari ini salah, tanggal ukur benar (misalnya mengisi mundur sehari sesudahnya): tetap ditolak
+  assert.match(a.tentukanSumberUkur({ ...infoOT, hari_ini: "2026-12-13" }, JW).error, PESAN_H);
+});
+
+test("hari H: batas tengah malam WIB (UTC+7)", () => {
+  // Jadwal Sabtu 12 Des 2026 07:30 WIB = 00:30 UTC
+  const jadwal = { ...JW, tanggal_jadwal: wib("2026-12-12T00:30:00Z") };
+  assert.equal(jadwal.tanggal_jadwal, "2026-12-12");
+  const pada = (iso) => a.tentukanSumberUkur({ ...infoOT, hari_ini: wib(iso), tanggal_ukur: wib(iso) }, jadwal);
+  assert.match(pada("2026-12-11T16:59:59Z").error, PESAN_H);        // 11 Des 23:59:59 WIB
+  assert.deepEqual(pada("2026-12-11T17:00:00Z"), { sumber: "mandiri" }); // 12 Des 00:00:00 WIB
+  assert.deepEqual(pada("2026-12-12T16:59:59Z"), { sumber: "mandiri" }); // 12 Des 23:59:59 WIB
+  assert.match(pada("2026-12-12T17:00:00Z").error, PESAN_H);        // 13 Des 00:00:00 WIB
+  // Jadwal larut malam: 23:30 WIB tanggal 12 tersimpan 16:30 UTC tanggal 12, tetap tanggal 12
+  assert.equal(wib("2026-12-12T16:30:00Z"), "2026-12-12");
+});
+
+test("hari H tidak berlaku untuk pencatatan bebas tanpa appointment", () => {
+  for (const t of ["2026-12-11", "2026-12-12", "2026-12-13", "2025-06-01"]) {
+    assert.deepEqual(a.tentukanSumberUkur({ ...infoOT, hari_ini: t, tanggal_ukur: t }, null), { sumber: "mandiri" });
+  }
 });
 
 test("sumber pengukuran petugas: faskes, hanya lewat jadwal dikonfirmasi di fasilitasnya", () => {
@@ -448,4 +486,15 @@ test("sumber pengukuran petugas: faskes, hanya lewat jadwal dikonfirmasi di fasi
   assert.match(a.tentukanSumberUkur({ ...infoP, facility_auth: "fspkmsekeloa001" }, JW).error, /bukan di fasilitas/);
   assert.match(a.tentukanSumberUkur(infoP, { ...JW, status: "menunggu" }).error, /dikonfirmasi/);
   assert.match(a.tentukanSumberUkur({ ...infoP, peran: "dokter" }, JW).error, /tidak bisa menambah/);
+});
+
+test("profil dokter: tempat_praktik dan biaya_konsultasi hanya untuk dokter, biaya bilangan bulat >= 0", () => {
+  assert.ok(a.BIDANG_PROFIL_DOKTER.includes("tempat_praktik") && a.BIDANG_PROFIL_DOKTER.includes("biaya_konsultasi"));
+  assert.match(a.cekUbahAkun(["biaya_konsultasi"], "orang_tua"), /hanya untuk akun dokter/);
+  assert.equal(a.cekUbahAkun(["tempat_praktik", "biaya_konsultasi"], "dokter"), null);
+  const dasar = { spesialisasi: "Dokter umum" };
+  assert.equal(a.cekProfilDokter({ ...dasar, biaya_konsultasi: 0 }), null);
+  assert.equal(a.cekProfilDokter({ ...dasar, biaya_konsultasi: 50000 }), null);
+  assert.match(a.cekProfilDokter({ ...dasar, biaya_konsultasi: -1 }), /Biaya konsultasi/);
+  assert.match(a.cekProfilDokter({ ...dasar, biaya_konsultasi: 1.5 }), /Biaya konsultasi/);
 });

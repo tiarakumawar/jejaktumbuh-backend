@@ -62,12 +62,19 @@ test("slot penuh dilewati: anak berikutnya mendapat slot setelahnya", () => {
   assert.equal(s.slotTersedia(jam, rentang, terisi, KINI)[0].mulai, "2026-12-12 01:00:00.000Z");
 });
 
-test("pilihan aksi orang tua untuk jadwal wajib", () => {
+test("pilihan aksi orang tua untuk jadwal wajib (ukur mandiri hanya pada hari H WIB)", () => {
+  // Jadwal Senin 14 Des 2026 07:30 WIB
   const dasar = { jenis: "wajib", status: "dikonfirmasi", konfirmasi_orang_tua: "belum", scheduled_at: "2026-12-14 00:30:00.000Z" };
-  assert.deepEqual(j.aksiJadwalWajib(dasar, KINI), ["konfirmasi_hadir", "pindah", "ukur_mandiri"]);
-  assert.deepEqual(j.aksiJadwalWajib({ ...dasar, konfirmasi_orang_tua: "hadir" }, KINI), ["pindah", "ukur_mandiri"]);
-  // Waktunya sudah lewat: tidak bisa konfirmasi hadir, masih bisa pindah atau ukur mandiri
-  assert.deepEqual(j.aksiJadwalWajib(dasar, new Date("2026-12-15T00:00:00Z")), ["pindah", "ukur_mandiri"]);
+  // Sebelum hari H: konfirmasi hadir dan pindah, belum bisa ukur mandiri
+  assert.deepEqual(j.aksiJadwalWajib(dasar, KINI), ["konfirmasi_hadir", "pindah"]);
+  assert.deepEqual(j.aksiJadwalWajib({ ...dasar, konfirmasi_orang_tua: "hadir" }, KINI), ["pindah"]);
+  // Hari H mulai 00:00 WIB (13 Des 17:00 UTC), sebelum jam jadwal: semua aksi
+  assert.deepEqual(j.aksiJadwalWajib(dasar, new Date("2026-12-13T17:00:00Z")), ["konfirmasi_hadir", "pindah", "ukur_mandiri"]);
+  assert.deepEqual(j.aksiJadwalWajib(dasar, new Date("2026-12-13T16:59:59Z")), ["konfirmasi_hadir", "pindah"]);
+  // Hari H setelah jam jadwal: tidak bisa konfirmasi hadir, masih bisa pindah atau ukur mandiri
+  assert.deepEqual(j.aksiJadwalWajib(dasar, new Date("2026-12-14T10:00:00Z")), ["pindah", "ukur_mandiri"]);
+  // Sesudah hari H (15 Des 00:00 WIB = 14 Des 17:00 UTC): hanya pindah
+  assert.deepEqual(j.aksiJadwalWajib(dasar, new Date("2026-12-14T17:00:00Z")), ["pindah"]);
   for (const st of ["selesai", "selesai_mandiri", "dibatalkan"]) assert.deepEqual(j.aksiJadwalWajib({ ...dasar, status: st }, KINI), []);
   assert.deepEqual(j.aksiJadwalWajib({ ...dasar, jenis: "tambahan" }, KINI), []);
 });
