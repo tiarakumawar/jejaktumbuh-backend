@@ -238,8 +238,15 @@ akun ada di [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#peran-dan-akun).
 `kuota` per slot. `POST /api/appointments` dan `POST /api/home-visits` wajib memakai `scheduled_at`
 tepat di awal slot yang tersedia (sesuai jam, belum lewat, kuota belum penuh); pemindahan jadwal
 diperiksa ulang. Kalau dua pemesanan masuk bersamaan dan melewati kuota, yang kalah dibalas `409`.
-Slot dibaca dari `/api/service-slots` (layanan) atau `/api/doctors/:id/slots` (dokter). Hari libur
-nasional belum diperhitungkan; petugas bisa memindah atau membatalkan jadwal di hari libur.
+Slot dibaca dari `/api/service-slots` (layanan) atau `/api/doctors/:id/slots` (dokter).
+
+**Keterbatasan: hari libur tidak diperhitungkan.** JejakTumbuh tidak punya kalender hari libur
+nasional atau cuti bersama, dan sengaja tidak membuatnya. Slot, jadwal wajib dari cron, dan jadwal
+tambahan bisa jatuh di hari libur (contoh: 1 Januari). Penanganannya manual: petugas fasilitas
+memindah jadwal wajib ke slot lain (`PATCH /api/appointments/:id` dengan `scheduled_at` baru;
+konfirmasi hadir orang tua direset ke `belum`) atau membatalkannya dengan catatan di `status_note`.
+Orang tua juga bisa memindah jadwal anaknya sendiri. Kalau fasilitas tutup sepanjang hari, petugas
+bisa mengubah jam layanan hari itu supaya slotnya tidak ditawarkan.
 
 **Jadwal wajib otomatis.** `cronAdd("jadwal_wajib_bulanan", "0 18 * * *")` berjalan sekali sehari pukul
 01:00 WIB. Untuk setiap anak yang terhubung ke faskes yang punya layanan rutin (`layanan_rutin = true`),
@@ -252,17 +259,28 @@ dibuat ulang. Indeks unik `(child, facility_id, bulan_wajib)` mencegah duplikat.
 > anjuran umum Buku KIA 2024 ("Bawa anak ke Posyandu/Fasilitas Kesehatan setiap bulan untuk memantau
 > pertumbuhan"), bukan jadwal klinis per usia. Mengubahnya cukup mengganti konstanta itu.
 
-**Sumber pengukuran** (`measurements.sumber`, diisi server): `faskes` (dicatat petugas lewat jadwal di
-fasilitasnya; tidak bisa diubah atau dihapus orang tua), `mandiri` (ukur mandiri untuk jadwal wajib),
-dan `catatan_orang_tua` (pengukuran biasa tanpa jadwal). Petugas membaca pengukuran yang terhubung ke
-jadwal di fasilitasnya, termasuk hasil ukur mandiri.
+**Sumber pengukuran** (`measurements.sumber`, diisi server): `faskes` (dicatat petugas, wajib lewat
+jadwal di fasilitasnya; tidak bisa diubah atau dihapus orang tua) dan `mandiri` (dicatat orang tua).
+Orang tua boleh mencatat **kapan saja tanpa jadwal** (pencatatan bebas, `appointment` kosong). Kalau
+`appointment` diisi, jadwal itu harus jadwal wajib milik anak yang sama, lalu jadwal ditandai
+`selesai_mandiri`. `catatan_orang_tua` hanya ada di data sebelum kontrak 1.4.1. Petugas membaca
+pengukuran yang terhubung ke jadwal di fasilitasnya, termasuk hasil ukur mandiri.
+
+**Posisi ukur dan koreksi 0,7 cm.** `posisi_ukur` (`berbaring`/`berdiri`, opsional) dicatat bersama
+hasil ukur. Sesuai Permenkes RI No. 2 Tahun 2020, Lampiran BAB II (Berita Negara RI 2020 No. 7,
+hal. 12): anak di bawah 24 bulan yang diukur berdiri ditambah 0,7 cm, dan anak 24 bulan ke atas yang
+diukur berbaring dikurangi 0,7 cm. `height_cm` tetap nilai asli; `koreksi_posisi_cm` dan
+`tinggi_terkoreksi_cm` diisi server, dan z-score TB/U (PB/U) serta IMT memakai tinggi terkoreksi.
+Posisi kosong dianggap posisi baku untuk usianya (tanpa koreksi), termasuk data lama.
+Batas tepat di 24 bulan: teks Permenkes menulis "0-24 bulan" untuk panjang badan, sedangkan baris 24
+bulan di tabel WHO yang dipakai (`who_lms.js`) adalah tinggi badan berdiri. Tim memakai "24 bulan ke
+atas = berdiri" supaya cocok dengan tabel (keputusan tim, dicatat di `growth.js`).
 
 **Panduan ukur mandiri** (`GET /api/panduan-ukur`) diringkas dari Permenkes RI No. 2 Tahun 2020
 (posisi ukur dan koreksi 0,7 cm), Petunjuk Teknis Pemantauan Pertumbuhan Kemenkes 2025 (langkah
 menimbang dan mengukur), dan Buku KIA 2024. Setiap bagian mencantumkan sumbernya. Bagian yang belum
 punya sumber resmi (langkah teknis untuk usia 5-18 tahun, dan cara mengukur di rumah tanpa alat
-standar) dicatat di `todo` dan sengaja tidak diisi. Catatan: `measurements` belum menyimpan posisi ukur
-dan belum menerapkan koreksi 0,7 cm secara otomatis.
+standar) dicatat di `todo` dan sengaja tidak diisi.
 
 **Biaya 0 berarti belum dicantumkan, bukan gratis.** Berlaku untuk `facility_services.fee` dan
 `biaya_home_service` dokter. Respons memuat `fee_keterangan` atau `biaya_keterangan` berisi

@@ -826,8 +826,9 @@ function cekUbahJadwal(e) {
 }
 
 // ---- Pengukuran (measurements): sumber dan jadwal yang terhubung ----
-// sumber: catatan_orang_tua (orang tua, tanpa jadwal), mandiri (orang tua, ukur mandiri untuk
-// jadwal wajib), faskes (petugas, lewat jadwal di fasilitasnya). Satu jadwal satu pengukuran.
+// sumber: mandiri (orang tua, kapan saja; appointment opsional, kalau diisi harus jadwal wajib anak
+// itu), faskes (petugas, wajib lewat jadwal di fasilitasnya). catatan_orang_tua hanya data lama.
+// Satu jadwal satu pengukuran.
 // Mengembalikan info untuk setelahPengukuran.
 function siapkanPengukuran(e) {
   wajibPeran(e, ["orang_tua", "petugas"], "menambah pengukuran");

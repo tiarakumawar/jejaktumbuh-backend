@@ -430,8 +430,9 @@ test("jadwal tambahan: aturan lama berlaku, tanpa konfirmasi hadir; petugas tida
 const JW = { child: "anak1", jenis: "wajib", status: "dikonfirmasi", facility_id: "fspkmdago000001", bulan_wajib: "2026-12" };
 const infoOT = { peran: "orang_tua", child: "anak1", facility_auth: "", tanggal_ukur: "2026-12-12" };
 
-test("sumber pengukuran orang tua: catatan_orang_tua tanpa jadwal, mandiri untuk jadwal wajib", () => {
-  assert.deepEqual(a.tentukanSumberUkur(infoOT, null), { sumber: "catatan_orang_tua" });
+test("sumber pengukuran orang tua: pencatatan bebas tanpa jadwal tetap mandiri, jadwal wajib juga mandiri", () => {
+  assert.deepEqual(a.tentukanSumberUkur(infoOT, null), { sumber: "mandiri" });
+  assert.deepEqual(a.tentukanSumberUkur({ ...infoOT, tanggal_ukur: "2020-01-01" }, null), { sumber: "mandiri" });
   assert.deepEqual(a.tentukanSumberUkur(infoOT, JW), { sumber: "mandiri" });
   assert.match(a.tentukanSumberUkur(infoOT, { ...JW, jenis: "tambahan" }).error, /hanya untuk jadwal pemeriksaan wajib/);
   assert.match(a.tentukanSumberUkur(infoOT, { ...JW, child: "anak2" }).error, /bukan untuk anak/);

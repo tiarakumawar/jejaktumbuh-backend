@@ -210,9 +210,13 @@ function cekUbahJadwalJenis(peran, jenis, lama, baru) {
 //   petugas dengan jadwal di faskesnya  faskes, jadwal dikonfirmasi
 // jadwal = { child, jenis, status, facility_id, bulan_wajib } atau null; info = { child, peran,
 // facility_auth, tanggal_ukur (YYYY-MM-DD) }.
+// Orang tua boleh mencatat kapan saja tanpa jadwal (pencatatan bebas, sumber mandiri). Kalau
+// appointment diisi, jadwal itu harus jadwal wajib milik anak yang sama dan akan ditandai
+// selesai_mandiri. catatan_orang_tua hanya tersisa untuk data sebelum kontrak 1.4.1.
+// Petugas tetap wajib lewat jadwal di fasilitasnya (sumber faskes).
 function tentukanSumberUkur(info, jadwal) {
   if (info.peran === "orang_tua") {
-    if (!jadwal) return { sumber: "catatan_orang_tua" };
+    if (!jadwal) return { sumber: "mandiri" };
     if (jadwal.child !== info.child) return { error: "Jadwal ini bukan untuk anak yang dipilih." };
     if (jadwal.jenis !== "wajib") return { error: "Ukur mandiri hanya untuk jadwal pemeriksaan wajib." };
     if (!["menunggu", "dikonfirmasi"].includes(jadwal.status)) return { error: "Jadwal ini sudah selesai atau dibatalkan." };

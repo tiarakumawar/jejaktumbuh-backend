@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: JejakTumbuh API
-  version: 1.4.0
+  version: 1.4.1
   description: |
     API publik JejakTumbuh untuk pemantauan tumbuh kembang anak usia **0 sampai 18 tahun**
     (0-228 bulan). Tugas Besar TST x PAWM 2026, tema Health & Wellbeing.
@@ -14,6 +14,14 @@ info:
       - Kategori status mengikuti Permenkes RI No. 2 Tahun 2020 (lihat README).
     - **recommendation-service**: fasilitas kesehatan anak di Bandung dan artikel gizi,
       tumbuh kembang, serta kesehatan gigi anak beserta sumbernya.
+
+    **Perubahan kontrak 1.4.1:**
+    1. Pencatatan bebas: orang tua tetap bisa `POST /measurements` kapan saja tanpa `appointment`;
+       `sumber` sekarang `mandiri` (sebelumnya `catatan_orang_tua`, yang kini hanya ada di data lama).
+       `appointment` opsional; kalau diisi harus jadwal wajib anak itu dan menandai jadwal terpenuhi.
+    2. Field baru pengukuran: `posisi_ukur` (`berbaring`/`berdiri`, opsional), serta
+       `koreksi_posisi_cm` dan `tinggi_terkoreksi_cm` (diisi server). Koreksi 0,7 cm sesuai
+       Permenkes RI No. 2 Tahun 2020 dipakai untuk z-score TB/U dan IMT; `height_cm` tetap nilai asli.
 
     **Perubahan kontrak 1.4.0 (perlu diketahui aplikasi):**
     1. Daftar akun (`POST /auth/records`) memilih `role`: `orang_tua` (langsung `aktif`), `dokter`
@@ -31,7 +39,7 @@ info:
     5. Konsultasi: orang tua **wajib** memilih dokter (`doctor`). Tidak ada lagi konsultasi terbuka
        yang bisa diambil dokter mana pun; respons 409 dihapus.
     6. Pengukuran punya `sumber` (`faskes`, `mandiri`, `catatan_orang_tua`) dan `appointment`.
-       Ukur mandiri = `POST /measurements` dengan `appointment` jadwal wajib.
+       Ukur mandiri untuk jadwal wajib = `POST /measurements` dengan `appointment` jadwal wajib.
     7. Endpoint baru: `/facility-links`, `/service-hours`, `/service-slots`, `/doctors`,
        `/doctors/{id}/slots`, `/next-checkup`, `/panduan-ukur`.
     8. Biaya `0` (`fee`, `biaya_home_service`) berarti **biaya belum dicantumkan**, bukan gratis
@@ -585,13 +593,19 @@ paths:
         diisi server, nilai yang dikirim klien diabaikan.
 
         `sumber` diisi server:
-        - orang tua tanpa `appointment`: `catatan_orang_tua`;
-        - orang tua dengan `appointment` jadwal **wajib** anak itu (status menunggu/dikonfirmasi):
-          `mandiri` (ukur mandiri), lalu jadwal menjadi `selesai_mandiri`. Tanggal ukur tidak boleh
-          sebelum bulan jadwal wajib (`bulan_wajib`);
+        - orang tua tanpa `appointment` (pencatatan bebas, kapan saja): `mandiri`;
+        - orang tua dengan `appointment` (opsional): harus jadwal **wajib** anak itu (status
+          menunggu/dikonfirmasi); `mandiri`, lalu jadwal menjadi `selesai_mandiri` (terpenuhi).
+          Tanggal ukur tidak boleh sebelum bulan jadwal wajib (`bulan_wajib`);
         - petugas dengan `appointment` berstatus dikonfirmasi di fasilitasnya: `faskes`, lalu jadwal
           menjadi `selesai`. Petugas tanpa `appointment` ditolak 400.
         Satu jadwal hanya punya satu pengukuran. Dokter ditolak 403.
+
+        **Posisi ukur** (`posisi_ukur`, opsional): `berbaring` (panjang badan) atau `berdiri` (tinggi
+        badan). Sesuai Permenkes RI No. 2 Tahun 2020 (Lampiran BAB II), anak di bawah 24 bulan yang
+        diukur berdiri dikoreksi +0,7 cm, anak 24 bulan ke atas yang diukur berbaring dikoreksi
+        -0,7 cm. `height_cm` tetap nilai asli; nilai terkoreksi ada di `tinggi_terkoreksi_cm` dan dipakai
+        untuk z-score TB/U dan IMT. Kosong = dianggap posisi baku untuk usianya (tanpa koreksi).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -601,7 +615,8 @@ paths:
             examples:
               balita: { summary: Balita 23 bulan, value: { child: t7dc90rjr6f0u5c, measured_at: '2026-11-01 00:00:00.000Z', weight_kg: 9.2, height_cm: 80.5 } }
               sekolah: { summary: Anak 8 tahun, value: { child: ID_ANAK, measured_at: '2026-12-01 00:00:00.000Z', weight_kg: 23.6, height_cm: 126 } }
-              ukurMandiri: { summary: Ukur mandiri untuk jadwal wajib, value: { child: ID_ANAK, appointment: ID_JADWAL_WAJIB, measured_at: '2026-12-12 00:00:00.000Z', weight_kg: 11.2, height_cm: 85.5 } }
+              ukurMandiri: { summary: Ukur mandiri untuk jadwal wajib, value: { child: ID_ANAK, appointment: ID_JADWAL_WAJIB, measured_at: '2026-12-12 00:00:00.000Z', weight_kg: 11.2, height_cm: 85.5, posisi_ukur: berbaring } }
+              berdiriDiBawah2Tahun: { summary: Anak 23 bulan diukur berdiri (dikoreksi +0,7 cm), value: { child: ID_ANAK, weight_kg: 11.2, height_cm: 85, posisi_ukur: berdiri } }
       responses:
         '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
@@ -663,6 +678,7 @@ paths:
                 anak: { summary: Anak tidak ditemukan, value: { status: 400, message: Data anak tidak ditemukan., data: {} } }
                 bukanWajib: { summary: Ukur mandiri untuk jadwal tambahan, value: { status: 400, message: Ukur mandiri hanya untuk jadwal pemeriksaan wajib., data: {} } }
                 sudahAda: { summary: Jadwal sudah punya pengukuran, value: { status: 400, message: Jadwal ini sudah punya hasil pengukuran., data: {} } }
+                posisi: { summary: Posisi tidak valid, value: { status: 400, message: Posisi ukur (posisi_ukur) harus berbaring atau berdiri., data: {} } }
         '403': { $ref: '#/components/responses/Dilarang' }
   /measurements/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
@@ -692,6 +708,7 @@ paths:
                 measured_at: { type: string }
                 weight_kg: { type: number }
                 height_cm: { type: number }
+                posisi_ukur: { type: string, enum: [berbaring, berdiri] }
       responses:
         '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
@@ -2090,7 +2107,8 @@ components:
         measured_at: { type: string, example: '2026-11-01 00:00:00.000Z' }
         weight_kg: { type: number, minimum: 1, maximum: 150, example: 9.2 }
         height_cm: { type: number, description: 'Lebih dari 0, tanpa batas atas', example: 80.5 }
-        appointment: { type: string, description: 'Opsional. Jadwal wajib (ukur mandiri oleh orang tua) atau jadwal di fasilitas petugas (pengukuran faskes)' }
+        appointment: { type: string, description: 'Orang tua: opsional, jadwal wajib anak itu (menandai jadwal terpenuhi). Petugas: wajib, jadwal di fasilitasnya (pengukuran faskes)' }
+        posisi_ukur: { type: string, enum: [berbaring, berdiri], description: 'Opsional. Kosong = posisi baku untuk usia (berbaring di bawah 24 bulan, berdiri 24 bulan ke atas)' }
     Measurement:
       description: |
         PocketBase menyimpan angka kosong sebagai 0. Indikator yang tidak dihitung untuk usia
@@ -2121,7 +2139,9 @@ components:
               enum: ['', gizi buruk, gizi kurang, gizi baik, gizi lebih, obesitas]
               description: Kosong untuk balita
             perlu_periksa: { type: boolean, description: true bila ada status di luar kategori normal, example: true }
-            sumber: { type: string, enum: [faskes, mandiri, catatan_orang_tua], description: Diisi server }
+            sumber: { type: string, enum: [faskes, mandiri, catatan_orang_tua], description: 'Diisi server. catatan_orang_tua hanya ada di data sebelum 1.4.1' }
+            koreksi_posisi_cm: { type: number, enum: [0, 0.7, -0.7], description: 'Koreksi posisi Permenkes 2/2020, diisi server', example: 0.7 }
+            tinggi_terkoreksi_cm: { type: number, description: 'height_cm + koreksi_posisi_cm; dipakai untuk z_tb_u dan IMT', example: 85.7 }
     FacilityServiceInput:
       type: object
       required: [name]

@@ -18,7 +18,7 @@ onRecordViewRequest((e) => {
   e.next();
 }, "children", "measurements", "appointments", "home_visits", "consultations", "consultation_messages", "snack_logs", "facility_links");
 
-// Pengukuran: orang tua pemilik anak (sumber catatan_orang_tua, atau mandiri untuk jadwal wajib)
+// Pengukuran: orang tua pemilik anak (sumber mandiri, dengan atau tanpa jadwal wajib)
 // dan petugas lewat jadwal di fasilitasnya (sumber faskes). Mengubah dan menghapus hanya orang tua,
 // kecuali pengukuran faskes. Dokter terkait hanya membaca (rule), jadi perubahan darinya dibalas 403.
 onRecordCreateRequest((e) => {
