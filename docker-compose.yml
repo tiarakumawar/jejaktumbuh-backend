@@ -14,6 +14,12 @@ services:
       - ./growth-service/pb_migrations:/pb_migrations:ro
     ports:
       - "8191:8090"     # dashboard admin (hanya dari jaringan lokal): http://IP_SERVER:8191/_/
+    healthcheck:        # PocketBase dianggap sehat kalau /api/health membalas 200
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s # waktu untuk menjalankan migrasi saat container menyala
     mem_limit: 256m
     cpus: 0.5
 
@@ -27,6 +33,12 @@ services:
       - ./recommendation-service/data:/pb_seed:ro   # data fasilitas asli untuk migrasi
     ports:
       - "8192:8090"     # dashboard admin (hanya dari jaringan lokal): http://IP_SERVER:8192/_/
+    healthcheck:        # PocketBase dianggap sehat kalau /api/health membalas 200
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s # waktu untuk menjalankan migrasi saat container menyala
     mem_limit: 256m
     cpus: 0.5
 
@@ -38,9 +50,18 @@ services:
     volumes:
       - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./gateway/docs:/usr/share/nginx/docs:ro
-    depends_on:
-      - growth-service
-      - recommendation-service
+      - ./gateway/mitra:/etc/nginx/mitra:ro   # daftar API key mitra (api-keys.conf, tidak di-commit)
+    depends_on:         # gateway baru dinyalakan setelah kedua PocketBase sehat
+      growth-service:
+        condition: service_healthy
+      recommendation-service:
+        condition: service_healthy
+    healthcheck:        # /api/health dijawab Nginx sendiri
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     mem_limit: 64m
     cpus: 0.25
 
@@ -48,8 +69,9 @@ services:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
     command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
-    depends_on:
-      - gateway
+    depends_on:         # tunnel baru dinyalakan setelah gateway sehat
+      gateway:
+        condition: service_healthy
     mem_limit: 64m
     cpus: 0.25
     profiles: ["tunnel"]

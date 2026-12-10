@@ -24,7 +24,7 @@ di setiap tier secara berurutan:
 |---|---|---|---|
 | Development | laptop (Windows) | kode backend dan aplikasi, tes Node, SonarQube for IDE, Expo Go | memakai API staging atau production |
 | Testing | WSL2 Ubuntu 24.04 (`~/jejaktumbuh-backend`) | stack Docker lengkap, diuji dengan curl dan uji beban | `http://localhost:8081/api` (dari Windows) |
-| Staging | WSL2 Ubuntu 24.04 (`~/jejaktumbuh-backend`) | stack yang sudah lolos testing, dicoba dari aplikasi seperti pengguna asli | `http://IP_LAPTOP:8082/api` (dari HP, lewat portproxy) |
+| Staging | WSL2 Ubuntu 24.04 (`~/jejaktumbuh-backend`) | stack yang sudah lolos testing, dicoba dari aplikasi seperti pengguna asli | `http://IP_LAPTOP:8082/api` (dari HP, lewat portproxy); alamat publik staging di Swagger: `https://staging-jejaktumbuh.stei.fun/api` |
 | Production | STB (Armbian, `/root/jejaktumbuh-backend`) | stack yang sama ditambah Cloudflare Tunnel | `https://jejaktumbuh.stei.fun/api` |
 
 Testing dan staging memakai instalasi WSL2 yang sama di laptop. Bedanya ada pada tahapnya: pada
@@ -57,6 +57,34 @@ Sebelum push, jalankan cek kualitas kode (bagian "Cek kualitas kode" di bawah).
 Setelah push, buka tab **Actions** di GitHub. Lanjut ke tier berikutnya hanya kalau CI hijau.
 
 ---
+
+### Uji cepat growth-service tanpa Docker
+
+Untuk mencoba hook, migrasi, aturan akses, dan ringkasan jajan tanpa menyalakan stack Docker,
+growth-service bisa dijalankan dengan binary PocketBase 0.40.5 langsung dari folder repo. Binary dan
+datanya disimpan di `.pb-lokal/` (di-gitignore, tidak di-commit).
+
+```bash
+mkdir -p .pb-lokal && cd .pb-lokal
+# unduh pocketbase_0.40.5_<os>_<arch>.zip dari https://github.com/pocketbase/pocketbase/releases/tag/v0.40.5
+# cocokkan sha256 dengan checksums.txt di halaman rilis, lalu ekstrak "pocketbase" ke .pb-lokal/bin
+cd ..
+.pb-lokal/bin/pocketbase superuser upsert admin@lokal.test PASSWORD_LOKAL --dir=.pb-lokal/data-growth \
+  --migrationsDir=growth-service/pb_migrations
+REKOMENDASI_URL=http://127.0.0.1:8091 .pb-lokal/bin/pocketbase serve --http=127.0.0.1:8090 \
+  --dir=.pb-lokal/data-growth --hooksDir=growth-service/pb_hooks --migrationsDir=growth-service/pb_migrations
+```
+
+Lalu panggil langsung, misalnya `http://127.0.0.1:8090/api/collections/children/records` dan
+`http://127.0.0.1:8090/api/snack-summary?child=ID`. Hal yang dijaga gateway (401 tanpa token, API
+key mitra, rate limit, lokasi endpoint) tidak ikut teruji dengan cara ini; ujinya lewat staging.
+
+Catatan:
+- recommendation-service tidak bisa dijalankan dengan cara ini tanpa Docker, karena migrasinya
+  membaca data fasilitas dari path `/pb_seed` yang hanya ada di container. Jalankan recommendation-service
+  dari Docker dan arahkan `REKOMENDASI_URL` ke port-nya.
+- Di Windows dengan Smart App Control atau kebijakan Application Control aktif, `pocketbase.exe`
+  (tidak bertanda tangan) diblokir. Jalankan binary Linux di WSL.
 
 ## Tier 2 dan 3: Testing dan Staging (WSL2 di laptop)
 
@@ -181,7 +209,12 @@ git pull
 bash scripts/deploy.sh production
 ```
 
-`.env` berisi `TUNNEL_TOKEN` sudah ada di STB dan tidak boleh di-commit.
+`.env` berisi `TUNNEL_TOKEN` sudah ada di STB dan tidak boleh di-commit. Begitu juga
+`gateway/mitra/api-keys.conf` (daftar API key mitra, lihat bagian "API key kelompok mitra").
+
+Deploy pertama yang memuat migrasi `1796600700_id_tetap_fasilitas.js` mengganti ID 12 fasilitas di
+production menjadi ID tetap (misalnya `fspkmdago000001`), sama dengan staging. Migrasi
+`1796600800_peran_pengguna.js` membuat akun demo petugas dan dokter (lihat bagian "Peran dan akun").
 
 Cek dari laptop:
 
@@ -206,6 +239,7 @@ bash scripts/deploy.sh staging|production [--restart]
   2. git pull --ff-only (kembali ke main dulu kalau sebelumnya rollback)
   3. docker compose config
   4. docker compose up -d --build
+     (healthcheck di docker-compose.yml: gateway baru dinyalakan setelah kedua PocketBase sehat)
      restart PocketBase yang pb_migrations/pb_hooks-nya berubah (atau keduanya dengan --restart)
      tunggu kedua PocketBase sehat; kalau tidak sehat -> GAGAL, gateway lama dibiarkan
      buat ulang gateway, nginx -t, tag image dengan commit
@@ -351,6 +385,122 @@ curl -s -o /dev/null -D - "http://localhost:8081/api/articles?perPage=1" | grep 
 ```
 
 Pembatas request (10 request/detik per IP) tetap berlaku juga untuk respons dari cache.
+
+---
+
+## Healthcheck container
+
+`docker-compose.yml` memasang healthcheck untuk ketiga container (batas memori dan CPU tidak diubah):
+
+| Container | Cek | Interval |
+|---|---|---|
+| growth-service, recommendation-service | `wget` ke `http://127.0.0.1:8090/api/health` di dalam container | 15 detik, gagal 5 kali = unhealthy, masa awal 30 detik untuk migrasi |
+| gateway | `wget` ke `http://127.0.0.1/api/health` (dijawab Nginx sendiri) | 15 detik, gagal 3 kali = unhealthy |
+
+Gateway memakai `depends_on: condition: service_healthy`, jadi saat `docker compose up` gateway baru
+dinyalakan setelah kedua PocketBase sehat; tunnel baru dinyalakan setelah gateway sehat. Statusnya
+terlihat di kolom STATUS `docker compose ps` (`healthy`, `starting`, atau `unhealthy`).
+
+---
+
+## API key kelompok mitra
+
+Endpoint publik (`/api/health`, artikel, fasilitas, layanan fasilitas) tetap bisa dipakai tanpa key,
+dengan batas per IP seperti biasa. Kelompok lain yang ingin jatah sendiri dan tercatat di log
+meminta API key ke tim JejakTumbuh, lalu mengirim header `X-API-Key` di setiap request.
+Aplikasi JejakTumbuh sendiri tidak memakai key ini.
+
+| Request | Perlakuan gateway |
+|---|---|
+| tanpa `X-API-Key` | dilayani biasa, batas 10 request/detik per IP (antrean 20) |
+| `X-API-Key` terdaftar | batas sendiri per key: 20 request/detik (antrean 40), tidak memakai jatah IP; nama kelompok dicatat di log akses (`mitra="NamaKelompok"`) |
+| `X-API-Key` tidak terdaftar atau sudah dicabut | langsung dibalas `401` oleh gateway, tidak diteruskan ke PocketBase |
+
+Respons key tidak valid:
+
+```json
+{ "status": 401, "message": "API key tidak valid. Hubungi tim JejakTumbuh untuk mendapatkan key, atau panggil endpoint publik tanpa header X-API-Key." }
+```
+
+Daftar key ada di `gateway/mitra/api-keys.conf` di server (STB atau staging). File ini **tidak
+di-commit** (ada di `.gitignore`); contohnya `gateway/mitra/api-keys.conf.example`. Formatnya satu
+baris per kelompok:
+
+```
+"KEY_ACAK" "NamaKelompok";
+```
+
+**Memberi key** (di STB, sebagai root, dari `/root/jejaktumbuh-backend`):
+
+```bash
+cp -n gateway/mitra/api-keys.conf.example gateway/mitra/api-keys.conf   # sekali saja, lalu hapus baris contohnya
+openssl rand -hex 24                                                   # buat key acak
+nano gateway/mitra/api-keys.conf                                       # tambah baris "KEY" "NamaKelompok";
+docker compose exec gateway nginx -t && docker compose exec gateway nginx -s reload
+```
+
+Kirim key ke kelompok mitra lewat jalur pribadi (bukan grup umum atau repo).
+
+**Mencabut key:** hapus baris kelompok itu dari `gateway/mitra/api-keys.conf`, lalu jalankan
+`docker compose exec gateway nginx -s reload`. Request berikutnya dengan key itu langsung dibalas
+`401`; tidak perlu restart container.
+
+**Melihat pemakaian per kelompok:**
+
+```bash
+docker compose logs gateway | grep 'mitra="NamaKelompok"' | tail
+```
+
+Catatan: `api-keys.conf` tidak ikut `scripts/backup.sh` (yang dicadangkan hanya database), jadi
+simpan salinannya di tempat aman. Kalau file belum ada, gateway tetap berjalan dan semua request
+yang membawa `X-API-Key` dibalas `401`. CI menjalankan `nginx -t` memakai salinan file contoh.
+
+---
+
+## Riwayat jajan dan batas anjuran
+
+Collection `snack_logs` dan endpoint `GET /api/snack-summary` dibuat migrasi
+`1796601400_riwayat_jajan.js` (lihat README, bagian "Riwayat jajan dari CekJajan"). Batas anjuran ada di
+`growth-service/pb_hooks/batas_anjuran.js`:
+
+| Sumber | Dipakai untuk |
+|---|---|
+| Permenkes RI No. 28 Tahun 2019 tentang AKG (Berita Negara 2019 No. 956), Lampiran I Tabel 1 dan 3 | energi, lemak total, dan natrium per kelompok usia dan jenis kelamin |
+| WHO (2015) Guideline: Sugars intake for adults and children | batas gula: kurang dari 10% energi (dihitung dari energi AKG), mulai usia 2 tahun |
+
+Mengubah angka di file itu hanya boleh dengan sumber resmi yang jelas; kalau tidak ada sumber untuk
+suatu usia atau zat, nilainya `null` dan ringkasan tidak membandingkan zat itu.
+
+---
+
+## Peran dan akun
+
+Ada empat aktor. **Admin bukan role di `users`**: admin adalah superuser PocketBase yang masuk lewat
+dashboard (port 8191 untuk growth-service, hanya dari jaringan lokal; gateway tidak membuka `/_/`).
+
+| Aktor | Akun | Dibuat oleh |
+|---|---|---|
+| Admin | superuser PocketBase | `pocketbase superuser upsert` di server |
+| Orang tua | `users` dengan `role = orang_tua` | daftar sendiri lewat aplikasi |
+| Petugas fasilitas kesehatan | `users` dengan `role = petugas` dan `facility_id` | admin |
+| Dokter (mandiri, tidak terikat fasilitas) | `users` dengan `role = dokter` | admin |
+
+Membuat akun petugas atau dokter: buka `http://IP_SERVER:8191/_/`, login superuser, collection
+`users`, **New record**, isi email, kata sandi, nama, dan `role`. Untuk petugas isi juga `facility_id`
+dengan ID fasilitas (lihat `GET /api/facilities`, misalnya `fspkmdago000001`). Hook menolak petugas
+tanpa fasilitas atau dengan ID yang tidak ada, dan mengosongkan `facility_id` untuk dokter dan orang tua.
+Pengguna sendiri tidak bisa mengubah `role` atau `facility_id` (saat daftar ditimpa `orang_tua`, saat
+edit profil ditolak `403`).
+
+Matriks akses lengkap untuk keempat aktor ada di README (bagian "Matriks akses").
+
+Akun demo (data contoh):
+
+| Email | Kata sandi | Peran |
+|---|---|---|
+| demo@jejaktumbuh.id | demo12345 | orang_tua |
+| petugas.dago@jejaktumbuh.id | petugas12345 | petugas UPTD Puskesmas Dago |
+| dokter@jejaktumbuh.id | dokter12345 | dokter |
 
 ---
 

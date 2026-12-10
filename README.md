@@ -6,6 +6,7 @@ status gizi otomatis berdasarkan standar WHO dan Permenkes RI No. 2 Tahun 2020, 
 fasilitas kesehatan dan artikel terkait gizi, tumbuh kembang, dan kesehatan gigi anak.
 
 - **URL publik:** `https://jejaktumbuh.stei.fun/api`
+- **URL staging:** `https://staging-jejaktumbuh.stei.fun/api` (tercantum di Swagger sebagai server kedua)
 - **Dokumentasi interaktif (Swagger):** https://jejaktumbuh.stei.fun/api/docs/
 - **Repositori backend:** https://github.com/tiarakumawar/jejaktumbuh-backend
 - **Repositori aplikasi mobile:** https://github.com/tiarakumawar/jejaktumbuh-app
@@ -23,9 +24,13 @@ fasilitas kesehatan dan artikel terkait gizi, tumbuh kembang, dan kesehatan gigi
               v
  gateway (Nginx)
    |
-   |-- /api/auth, /api/children, /api/measurements
-   |       --> growth-service (PocketBase + hook perhitungan status gizi)
+   |-- /api/auth, /api/children, /api/measurements,
+   |   /api/facility-services, /api/appointments, /api/home-visits,
+   |   /api/consultations, /api/consultation-messages,
+   |   /api/snack-logs, /api/snack-summary
+   |       --> growth-service (PocketBase + hook status gizi, peran, dan status layanan)
    |           --> SQLite di volume growth_data
+   |           (cek ID fasilitas ke recommendation-service lewat jaringan Docker)
    |
    '-- /api/facilities, /api/articles
            --> recommendation-service (PocketBase)
@@ -34,7 +39,7 @@ fasilitas kesehatan dan artikel terkait gizi, tumbuh kembang, dan kesehatan gigi
 
 | Service | Isi | Batas sumber daya |
 |---|---|---|
-| growth-service | akun orang tua (`users`), profil anak (`children`), pengukuran (`measurements`) | 256 MB, 0,5 CPU |
+| growth-service | akun (`users`, peran orang tua, petugas, dokter), profil anak (`children`), pengukuran (`measurements`), layanan fasilitas (`facility_services`), jadwal pemeriksaan (`appointments`), home service (`home_visits`), konsultasi (`consultations`, `consultation_messages`), riwayat jajan (`snack_logs`) dan ringkasannya | 256 MB, 0,5 CPU |
 | recommendation-service | fasilitas kesehatan (`facilities`), artikel (`articles`) | 256 MB, 0,5 CPU |
 | gateway | Nginx, satu pintu masuk `/api/...` | 64 MB, 0,25 CPU |
 | tunnel | Cloudflare Tunnel | 64 MB, 0,25 CPU |
@@ -76,6 +81,33 @@ Cara menguji (Linux atau Git Bash): kirim 40 request bersamaan, sebagian harus d
 ```bash
 for i in $(seq 1 40); do curl -s -o /dev/null -w "%{http_code}\n" http://IP_SERVER:8081/api/articles & done | sort | uniq -c
 ```
+
+### API key kelompok mitra
+
+Kelompok lain boleh memanggil endpoint publik tanpa key (batas per IP di atas). Kalau ingin jatah
+sendiri, mereka meminta API key ke tim JejakTumbuh dan mengirim header `X-API-Key`:
+
+| Request | Hasil |
+|---|---|
+| tanpa key | dilayani, batas 10 request/detik per IP |
+| key valid | dilayani, batas sendiri 20 request/detik per key (tidak memakai jatah IP), nama kelompok dicatat di log gateway |
+| key tidak valid atau sudah dicabut | `401` "API key tidak valid. ..." dari gateway |
+
+Daftar key ada di `gateway/mitra/api-keys.conf` (tidak di-commit; contohnya
+`gateway/mitra/api-keys.conf.example`). **Memberi** key: tambah baris `"KEY" "NamaKelompok";`.
+**Mencabut** key: hapus barisnya. Setelah itu `docker compose exec gateway nginx -s reload`, tanpa
+restart. Langkah lengkap di [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#api-key-kelompok-mitra).
+Aplikasi JejakTumbuh sendiri tidak memakai key.
+
+```bash
+curl -H "X-API-Key: KEY_DARI_TIM" https://jejaktumbuh.stei.fun/api/articles
+```
+
+### Healthcheck
+
+Kedua PocketBase dan gateway punya healthcheck di `docker-compose.yml` (`wget` ke `/api/health` di
+dalam container, setiap 15 detik). Gateway baru dinyalakan setelah kedua PocketBase sehat, dan tunnel
+setelah gateway sehat. Batas memori dan CPU tidak berubah.
 
 ### Cache singkat di gateway
 
@@ -139,12 +171,126 @@ Semua endpoint daftar memakai format PocketBase `{ page, perPage, totalItems, to
 | POST | `/api/auth/records` | - | daftar akun `{ name, email, password, passwordConfirm }` |
 | POST | `/api/auth/auth-with-password` | - | login `{ identity, password }` → `{ token, record }` |
 | POST | `/api/auth/auth-refresh` | Bearer | perpanjang token |
-| GET | `/api/children` | Bearer | daftar anak milik akun yang login |
+| GET | `/api/children` | Bearer | daftar anak yang boleh dilihat (lihat matriks akses) |
 | POST | `/api/children` | Bearer | `{ name, birth_date, sex: "L" atau "P" }` |
 | GET / PATCH / DELETE | `/api/children/:id` | Bearer | lihat, ubah, atau hapus profil anak sendiri |
 | GET | `/api/measurements` | Bearer | riwayat pengukuran anak milik akun |
 | POST | `/api/measurements` | Bearer | `{ child, measured_at, weight_kg, height_cm }` → hasil penilaian |
 | GET / PATCH / DELETE | `/api/measurements/:id` | Bearer | lihat, ubah (status dihitung ulang), atau hapus |
+| GET / PATCH | `/api/auth/records/:id` | Bearer | edit profil sendiri `{ name, phone, address }` atau ganti kata sandi `{ oldPassword, password, passwordConfirm }` |
+| GET | `/api/facility-services` | - | layanan fasilitas yang ditambahkan petugas (filter `facility_id='...'`) |
+| POST / PATCH / DELETE | `/api/facility-services[/:id]` | Bearer (petugas) | tambah, ubah, hapus layanan fasilitasnya sendiri `{ name, schedule, fee }` |
+| GET / POST | `/api/appointments` | Bearer | daftar jadwal; orang tua membuat `{ child, facility_id, service, scheduled_at, notes }` |
+| GET / PATCH | `/api/appointments/:id` | Bearer | petugas mengonfirmasi/menolak/menyelesaikan, orang tua membatalkan |
+| GET / POST | `/api/home-visits` | Bearer | daftar pesanan; orang tua memesan `{ child, area, address, scheduled_at, complaint }` (`area` = alamat kasar untuk dokter) |
+| GET / PATCH | `/api/home-visits/:id` | Bearer | dokter menerima (dengan `fee`), menolak, menyelesaikan; orang tua membatalkan atau membayar (simulasi) |
+| GET / POST | `/api/consultations` | Bearer | daftar konsultasi; orang tua membuka `{ child, topic, question }` |
+| GET / PATCH | `/api/consultations/:id` | Bearer | lihat atau tutup `{ status: "ditutup" }` |
+| GET / POST | `/api/consultation-messages` | Bearer | pesan dalam utas (filter `consultation='...'`, `sort=created`) |
+| GET / POST | `/api/snack-logs` | Bearer | riwayat jajan; orang tua mencatat `{ child, eaten_at, name, serving_size, serving_unit, portions, gula_g, natrium_mg, lemak_g, cekjajan_result }` |
+| GET / PATCH / DELETE | `/api/snack-logs/:id` | Bearer | lihat (orang tua, dokter terkait), ubah atau hapus (orang tua) |
+| GET | `/api/snack-summary?child=ID&from=&to=` | Bearer | ringkasan gula, natrium, lemak dari jajanan satu anak (bawaan 7 hari terakhir) |
+
+Profil anak juga punya field `facility_id` (opsional, fasilitas tempat anak terdaftar). Nilainya dicek
+ke recommendation-service, lalu `facility_name` diisi server.
+
+### Peran pengguna dan alur layanan
+
+Ada empat aktor. **Admin bukan role di `users`**: admin adalah superuser PocketBase yang bekerja lewat
+dashboard (tidak dibuka di gateway, hanya dari jaringan lokal) dan satu-satunya yang membuat akun
+petugas dan dokter. Role di `users` hanya tiga:
+
+| Peran | Cara mendapat akun | Bisa |
+|---|---|---|
+| admin (superuser, bukan role) | `pocketbase superuser upsert` di server | membuat akun petugas dan dokter, mengelola artikel dan fasilitas lewat dashboard |
+| `orang_tua` | daftar sendiri lewat aplikasi (role apa pun yang dikirim selalu diganti `orang_tua`) | data anak dan pengukuran, membuat jadwal, memesan home service, membuka konsultasi |
+| `petugas` | dibuat admin, terhubung ke satu fasilitas lewat `facility_id` | mengelola layanan fasilitasnya, melihat dan mengubah status jadwal di fasilitasnya |
+| `dokter` | dibuat admin; mandiri, tidak terikat fasilitas | menerima/menolak/menyelesaikan home service, membalas dan menutup konsultasi |
+
+`role` dan `facility_id` hanya bisa diubah admin: saat daftar, nilai kiriman pengguna ditimpa
+(`orang_tua`, tanpa fasilitas); saat edit profil, perubahannya ditolak `403`. Untuk akun dari admin,
+hook mewajibkan petugas punya `facility_id` yang ada di recommendation-service dan mengosongkan
+`facility_id` dokter. Cara membuat akun petugas dan dokter ada di
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#peran-dan-akun).
+
+| Data | Status dan siapa yang boleh mengubah |
+|---|---|
+| Jadwal pemeriksaan | `menunggu` → `dikonfirmasi` atau `ditolak` → (`dikonfirmasi`) `selesai` atau `ditolak` oleh petugas fasilitas itu; menolak wajib mengisi alasan (`status_note`). Orang tua hanya membatalkan (`menunggu`/`dikonfirmasi` → `dibatalkan`). |
+| Home service | dokter: `menunggu` → `diterima` (wajib isi biaya) atau `ditolak`, `diterima` → `selesai`. Orang tua: membatalkan hanya selama `menunggu`, atau membayar setelah diterima. Pesanan yang diterima menjadi milik dokter itu (`doctor`); yang menolak dicatat di `rejected_by`. |
+| Konsultasi | `terbuka` → `ditangani` (otomatis saat dokter pertama membalas) → `ditutup` (orang tua pemilik atau dokter penangan). Pesan ke konsultasi yang ditutup ditolak. |
+
+**Pembayaran home service hanya simulasi:** biaya diisi dokter, orang tua memilih metode
+(`transfer_bank`, `e_wallet`, `tunai`), status menjadi `lunas` dan `paid_at` diisi server. Tidak ada
+payment gateway dan tidak ada nomor kartu atau rekening yang disimpan.
+
+**Kenapa layanan fasilitas ada di growth-service:** akun petugas ada di growth-service, jadi rule
+PocketBase bisa langsung membandingkan `facility_id` data dengan `facility_id` akun petugas.
+Fasilitasnya sendiri tetap di recommendation-service; growth-service menyimpan ID-nya sebagai teks
+dan mengeceknya lewat HTTP di jaringan Docker. Konsekuensinya: kalau recommendation-service mati,
+penyimpanan yang menyertakan `facility_id` ditolak `503` (membaca data tetap bisa), dan kalau
+fasilitas dihapus, layanan serta jadwalnya tidak ikut terhapus (tidak ada cascade antar database).
+Supaya ID sama di staging dan production, 12 fasilitas memakai ID tetap (misalnya
+`fspkmdago000001` untuk UPTD Puskesmas Dago), dibuat migrasi `1796600700_id_tetap_fasilitas.js`.
+
+### Matriks akses
+
+Dipakai untuk semua rule collection (`listRule`, `viewRule`, `createRule`, `updateRule`,
+`deleteRule`) dan hook. Tanda kode di kolom terakhir adalah balasan untuk hal yang tidak boleh.
+
+| Aktor | Boleh | Tidak boleh |
+|---|---|---|
+| Tamu (tanpa token) | baca artikel, fasilitas, dan layanan fasilitas; daftar (selalu `orang_tua`); login | semua endpoint lain, termasuk profil akun (`401` dari gateway) |
+| Orang tua | profil sendiri kecuali `role` dan `facility_id`; CRUD anak dan pengukuran miliknya; CRUD riwayat jajan anaknya dan lihat ringkasannya; buat jadwal dan batalkan selama `menunggu` atau `dikonfirmasi`; pesan home service, batalkan sebelum diterima, bayar simulasi setelah diterima; buka, balas, dan tutup konsultasi miliknya | data milik orang lain (`404`); mengubah `role`/`facility_id`, mengonfirmasi jadwal sendiri, membatalkan home service yang sudah diterima (`403`) |
+| Petugas | profil sendiri kecuali `role` dan `facility_id`; jadwal di `facility_id`-nya saja: ubah status ke `dikonfirmasi`, `ditolak` (wajib alasan di `status_note`), atau `selesai`; data dasar anak yang punya jadwal di fasilitasnya (nama, jenis kelamin, `usia_bulan`, `pengukuran_terakhir`); CRUD layanan untuk `facility_id`-nya saja | riwayat jajan, home service, konsultasi, jadwal dan layanan fasilitas lain, anak tanpa jadwal di fasilitasnya, pengukuran langsung (`404`); mengubah atau menghapus anak, menambah pengukuran, membatalkan jadwal (`403`) |
+| Dokter | profil sendiri kecuali `role`; pesanan home service yang `menunggu` (hanya alamat kasar `area`) dan yang ia terima (alamat lengkap terlihat setelah ia menerima); terima, tolak, selesaikan; konsultasi yang `terbuka` dan belum diambil, ambil (dengan membalas), balas, dan tutup konsultasi yang ia tangani; baca anak, pengukuran, status gizi, dan riwayat jajan (termasuk ringkasan) hanya untuk anak yang terkait pesanan yang ia terima atau konsultasi yang ia tangani | anak yang tidak terkait, pesanan dokter lain, konsultasi yang diambil dokter lain, jadwal pemeriksaan (`404`); mengubah data anak, pengukuran, riwayat jajan, atau status pembayaran (`403`) |
+| Admin | superuser PocketBase lewat dashboard (bukan role); satu-satunya yang membuat akun petugas dan dokter | dashboard tidak dibuka di gateway (`404`) |
+
+Catatan penerapan:
+- Pesanan home service yang ditolak dicatat di `rejected_by`, bukan `doctor`, jadi dokter yang
+  menolak tetap bisa melihat pesanan itu tetapi tidak mendapat akses ke data anak.
+- Field yang disembunyikan (data selain data dasar untuk petugas, alamat lengkap untuk dokter sebelum
+  menerima) dihapus dari respons oleh hook `onRecordEnrich`.
+- Perubahan rule ini ada di migrasi `1796601300_matriks_akses.js` (dengan fungsi down yang
+  mengembalikan rule lama).
+
+### Riwayat jajan dari CekJajan (MandaBita)
+
+Hasil penilaian jajanan dari CekJajan (Kelompok MandaBita) bisa disimpan per anak di collection
+`snack_logs` (migrasi `1796601400_riwayat_jajan.js`):
+
+| Field | Isi |
+|---|---|
+| `child`, `eaten_at` | anak dan tanggal makan (tidak boleh di masa depan) |
+| `name` | nama jajanan |
+| `serving_size`, `serving_unit` | takaran saji dan satuannya (`g` atau `ml`), harus lebih dari 0 |
+| `portions` | jumlah takaran saji yang dimakan, harus lebih dari 0 (boleh pecahan) |
+| `gula_g`, `natrium_mg`, `lemak_g` | angka label gizi **per takaran saji**, sama dengan yang dikirim ke CekJajan; tidak boleh negatif |
+| `cekjajan_result` | respons CekJajan apa adanya (JSON, wajib) |
+| `nutri_level`, `ringkasan` | field ringkas dari respons CekJajan (diisi otomatis bila kosong) |
+| `source` | selalu `CekJajan (MandaBita)` (diisi server) |
+
+`GET /api/snack-summary?child=ID&from=YYYY-MM-DD&to=YYYY-MM-DD` (bawaan 7 hari terakhir sampai hari
+ini, WIB) mengembalikan untuk gula, natrium, dan lemak:
+- total dan rata-rata per hari (nilai per sajian dikali jumlah porsi; rata-rata = total dibagi jumlah
+  hari dalam rentang),
+- jajanan penyumbang terbesar (nama jajanan yang sama digabung),
+- batas anjuran sesuai usia anak pada tanggal `to` dan jenis kelaminnya, beserta persentasenya,
+- jumlah jajanan dan porsi, rekomendasi sederhana, dan label bahwa ini **perkiraan dari jajanan yang
+  dicatat, bukan seluruh asupan anak**.
+
+Batas anjuran ada di satu file, `growth-service/pb_hooks/batas_anjuran.js`, beserta sumber dan tahunnya:
+
+| Zat | Sumber | Keterangan |
+|---|---|---|
+| Natrium | AKG, Permenkes RI No. 28 Tahun 2019, Lampiran I Tabel 3 | angka kecukupan per kelompok usia (misalnya 800 mg untuk 1-3 tahun, 900 mg untuk 4-6 tahun); **bukan batas maksimum** |
+| Lemak total | AKG, Permenkes RI No. 28 Tahun 2019, Lampiran I Tabel 1 | angka kecukupan (misalnya 45 g untuk 1-3 tahun); bukan batas maksimum |
+| Gula | WHO, Guideline: Sugars intake for adults and children (2015) | gula bebas kurang dari 10% energi; gram = energi AKG 2019 x 10% / 4 (misalnya 1400 kkal → 35 g untuk 4-6 tahun). Label gizi mencantumkan gula total, jadi ini perkiraan kasar |
+| Gula, usia di bawah 2 tahun | tidak ada angka resmi yang dipakai | `null`, tidak dibandingkan |
+
+Mulai usia 10 tahun angka AKG dibedakan menurut jenis kelamin. Usia di luar tabel (lebih dari
+29 tahun) menghasilkan `null` untuk semua zat. Rekomendasi memakai ambang aturan aplikasi: di bawah
+50%, 50% ke atas, dan 100% ke atas dari batas (ambang ini hanya untuk memilih kalimat, bukan angka
+kesehatan).
 
 ### Contoh filter
 
@@ -160,9 +306,17 @@ Parameter `filter` memakai sintaks PocketBase. Di luar Swagger, nilainya perlu d
 | Pengukuran per kelompok usia | `/api/measurements?filter=kelompok_usia='anak_remaja'` |
 
 **Hak akses:** artikel dan fasilitas boleh dibaca siapa saja, tetapi hanya admin yang bisa
-menambah atau mengubah (klien publik mendapat `403`). Profil anak dan pengukuran hanya bisa
-dilihat dan diubah oleh orang tua pemiliknya. Request ke `/api/children` dan `/api/measurements`
-tanpa header `Authorization` langsung dibalas `401` oleh gateway (kecuali preflight `OPTIONS`).
+menambah atau mengubah (klien publik mendapat `403`). Siapa yang boleh melihat dan mengubah data
+lain mengikuti matriks akses di atas. Request ke `/api/children`, `/api/measurements`,
+`/api/appointments`, `/api/home-visits`, `/api/consultations`, `/api/consultation-messages`,
+`/api/snack-logs`, `/api/snack-summary`, profil akun (`GET`/`PATCH`/`DELETE /api/auth/records/:id`,
+`GET /api/auth/records`), dan penulisan ke `/api/facility-services` tanpa header `Authorization`
+langsung dibalas `401` oleh gateway (kecuali preflight `OPTIONS`). Endpoint ini tidak di-cache gateway.
+
+Penjagaannya dua lapis: rule PocketBase menentukan siapa yang bisa **melihat** data (data milik akun
+lain dibalas `404`), sedangkan hook (`growth-service/pb_hooks/akses.js` dan `aturan.js`) memeriksa
+peran, kepemilikan anak, field yang boleh diubah, dan perpindahan status (dibalas `403` dengan pesan
+berbahasa Indonesia).
 
 **Validasi:**
 - Berat badan 1 sampai 150 kg.
@@ -186,7 +340,11 @@ Pelanggaran dibalas `400` dengan pesan berbahasa Indonesia di field `message`.
 | 400 | email sudah terdaftar | `Failed to create record.` (rincian di `data.email`) |
 | 401 | tanpa header `Authorization` ke `/children` atau `/measurements` (dibalas gateway) | `Login diperlukan.` |
 | 401 | token tidak ada atau tidak valid (`/auth/auth-refresh`) | `The request requires valid record authorization token.` |
-| 403 | menambah artikel atau fasilitas tanpa hak admin | `Only superusers can perform this action.` |
+| 401 | header `X-API-Key` berisi key yang tidak terdaftar atau sudah dicabut (dibalas gateway) | `API key tidak valid. Hubungi tim JejakTumbuh ...` |
+| 403 | menambah artikel atau fasilitas tanpa hak admin, atau menghapus jadwal/pesanan/konsultasi | `Only superusers can perform this action.` |
+| 403 | peran tidak sesuai, anak milik akun lain, field atau status yang tidak boleh diubah | `Hanya akun orang tua yang bisa membuat jadwal pemeriksaan.` |
+| 409 | dua dokter membalas konsultasi yang sama bersamaan | `Konsultasi ini baru saja ditangani dokter lain.` |
+| 503 | recommendation-service tidak bisa dihubungi saat mengecek `facility_id` | `Data fasilitas sedang tidak bisa dicek. Coba lagi sebentar.` |
 | 404 | data tidak ada atau bukan milik akun ini | `The requested resource wasn't found.` |
 | 429 | lebih dari 10 request/detik per IP dan antrean penuh | `Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.` |
 
@@ -203,13 +361,17 @@ dan 404) diberi header yang sama di `gateway/nginx.conf`.
    lewat `POST /api/auth/auth-with-password`. Hasil login berisi `token`.
 3. Kirim token di header setiap request: `Authorization: Bearer <token>`.
 
-Akun demo untuk pengujian (dibuat oleh migrasi `1796600100_akun_demo.js`):
+Akun demo untuk pengujian (dibuat oleh migrasi `1796600100_akun_demo.js` dan `1796600800_peran_pengguna.js`):
 
-| Email | Password | Isi |
-|---|---|---|
-| demo@jejaktumbuh.id | demo12345 | Raka (balita, lahir 1 Nov 2024) dan Salsa (8 tahun, lahir 15 Agu 2018), masing-masing dengan riwayat pengukuran |
+| Email | Password | Peran | Isi |
+|---|---|---|---|
+| demo@jejaktumbuh.id | demo12345 | orang_tua | Raka (balita, lahir 1 Nov 2024) dan Salsa (8 tahun, lahir 15 Agu 2018), masing-masing dengan riwayat pengukuran |
+| petugas.dago@jejaktumbuh.id | petugas12345 | petugas | terhubung ke UPTD Puskesmas Dago (`fspkmdago000001`) |
+| dokter@jejaktumbuh.id | dokter12345 | dokter | "dr. Demo JejakTumbuh" |
 
-Nama dan angka pengukuran akun demo adalah data contoh, bukan data anak sungguhan.
+Nama, akun, dan angka pengukuran akun demo adalah data contoh, bukan orang atau data anak sungguhan.
+Akun petugas dan dokter lain dibuat admin lewat dashboard PocketBase (isi `role` dan, untuk petugas,
+`facility_id`).
 
 ## Contoh request
 
@@ -261,12 +423,20 @@ bisa dicoba langsung dari browser di https://jejaktumbuh.stei.fun/api/docs/ (spe
 | Tabel LMS 61-228 bulan (`who_lms_5_19.js`) | WHO Growth Reference 2007, file expanded tables (.xlsx) yang diunduh dari situs WHO, https://www.who.int/tools/growth-reference-data-for-5to19-years |
 | Kategori status gizi | Permenkes RI No. 2 Tahun 2020 tentang Standar Antropometri Anak, https://www.peraturan.go.id/files/bn7-2020.pdf |
 | Isi artikel | Setiap artikel mencantumkan sumbernya di field `source` (Permenkes 2/2020, Permenkes 41/2014 tentang Pedoman Gizi Seimbang, fact sheet dan pedoman WHO, serta pedoman American Academy of Pediatric Dentistry) |
-| Fasilitas kesehatan | 12 fasilitas di Kota Bandung yang dikumpulkan tim (`recommendation-service/data/facilities.json`). Jadwal dan nomor telepon dapat berubah, jadi sebaiknya dikonfirmasi ke fasilitas |
+| Fasilitas kesehatan | 12 fasilitas di Kota Bandung yang dikumpulkan tim (`recommendation-service/data/facilities.json`). Jadwal dan nomor telepon dapat berubah, jadi sebaiknya dikonfirmasi ke fasilitas. ID fasilitas tetap diberikan migrasi `1796600700_id_tetap_fasilitas.js` |
+| Layanan fasilitas (`facility_services`) | Diisi petugas fasilitas lewat API. Tidak ada data layanan atau biaya contoh dari tim |
+| Jadwal, home service, konsultasi | Dibuat pengguna lewat API. Biaya home service diisi dokter dan pembayarannya hanya simulasi |
+| Akun petugas dan dokter demo | Data contoh (fiktif) dari migrasi `1796600800_peran_pengguna.js` |
+| Riwayat jajan | Dicatat orang tua dari hasil penilaian CekJajan (Kelompok MandaBita); `source` = `CekJajan (MandaBita)` |
+| Batas anjuran natrium dan lemak (ringkasan jajan) | Permenkes RI No. 28 Tahun 2019 tentang Angka Kecukupan Gizi yang Dianjurkan untuk Masyarakat Indonesia, Lampiran I Tabel 1 dan 3, https://peraturan.go.id/files/bn956-2019.pdf |
+| Batas anjuran gula (ringkasan jajan) | WHO (2015), Guideline: Sugars intake for adults and children, https://www.who.int/publications/i/item/9789241549028, dikonversi dengan energi AKG 2019 |
 
-Perhitungan diuji dengan contoh dari dokumen perhitungan WHO dan nilai kolom SD tabel WHO:
+Perhitungan diuji dengan contoh dari dokumen perhitungan WHO dan nilai kolom SD tabel WHO. Aturan
+peran, matriks akses, dan perpindahan status (`aturan.js`) serta ringkasan jajan (`jajan.js`:
+perkalian porsi, rentang tanggal, usia ke batas anjuran) diuji tanpa PocketBase:
 
 ```bash
-node --test growth-service/tests/growth.test.js
+node --test growth-service/tests/growth.test.js growth-service/tests/aturan.test.js growth-service/tests/jajan.test.js
 ```
 
 ## Menjalankan
@@ -307,8 +477,8 @@ bash scripts/backup.sh pulihkan backups/NAMA.tar.gz
 
 Kalau gagal, lihat log dengan `docker compose logs --tail=80 growth-service recommendation-service gateway`.
 
-**CI:** setiap push dan pull request menjalankan `.github/workflows/ci.yml`: tes perhitungan
-(`node --test`), `docker compose config` (dengan dan tanpa tunnel), `nginx -t` memakai image
+**CI:** setiap push dan pull request menjalankan `.github/workflows/ci.yml`: tes perhitungan dan
+aturan peran (`node --test`), `docker compose config` (dengan dan tanpa tunnel), `nginx -t` memakai image
 gateway yang sama, dan `shellcheck` untuk skrip deploy dan backup. Deploy hanya dilakukan kalau CI hijau.
 
 Migrasi baru di `pb_migrations/` dijalankan otomatis saat container PocketBase dinyalakan ulang.

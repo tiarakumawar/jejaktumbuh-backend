@@ -3,4 +3,8 @@ pocketbase/*.zip
 pb_data/
 __pycache__/
 backups/
+# Daftar API key kelompok mitra (rahasia). Contohnya: gateway/mitra/api-keys.conf.example
+gateway/mitra/api-keys.conf
 .deploy/
+# PocketBase Windows dan data untuk uji cepat lokal tanpa Docker (tidak di-commit)
+.pb-lokal/
