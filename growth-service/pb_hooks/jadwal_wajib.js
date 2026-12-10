@@ -80,6 +80,8 @@ function slotPertama(kandidat) {
 //   pindah            status menunggu atau dikonfirmasi (ke slot lain yang tersedia)
 //   ukur_mandiri      status menunggu atau dikonfirmasi (mengirim pengukuran sendiri)
 // Jadwal tambahan tidak punya pilihan ini (orang tua bisa membatalkan atau memindahkannya).
+const tanggalWibDari = (ms) => new Date(ms + 7 * 3600000).toISOString().slice(0, 10);
+
 function aksiJadwalWajib(jadwal, sekarang) {
   if (jadwal.jenis !== "wajib" || !["menunggu", "dikonfirmasi"].includes(jadwal.status)) return [];
   const aksi = [];
@@ -87,7 +89,9 @@ function aksiJadwalWajib(jadwal, sekarang) {
   if (jadwal.status === "dikonfirmasi" && jadwal.konfirmasi_orang_tua !== "hadir" && ms > sekarang.getTime()) {
     aksi.push("konfirmasi_hadir");
   }
-  aksi.push("pindah", "ukur_mandiri");
+  aksi.push("pindah");
+  // Ukur sendiri hanya pada hari pemeriksaan (tanggal WIB hari ini = tanggal WIB jadwal).
+  if (tanggalWibDari(ms) === tanggalWibDari(sekarang.getTime())) aksi.push("ukur_mandiri");
   return aksi;
 }
 

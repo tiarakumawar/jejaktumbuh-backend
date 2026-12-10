@@ -545,6 +545,7 @@ Akun demo (data contoh):
 | demo@jejaktumbuh.id | demo12345 | orang_tua |
 | petugas.dago@jejaktumbuh.id | petugas12345 | petugas UPTD Puskesmas Dago |
 | dokter@jejaktumbuh.id | dokter12345 | dokter |
+| dokter.kedua@jejaktumbuh.id | dokter12345 | dokter (contoh kedua, hanya konsultasi) |
 
 ---
 

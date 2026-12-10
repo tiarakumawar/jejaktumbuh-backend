@@ -183,10 +183,11 @@ Semua endpoint daftar memakai format PocketBase `{ page, perPage, totalItems, to
 | GET / PATCH | `/api/facility-links/:id` | Bearer | petugas menerima/menolak (wajib `alasan`); orang tua membatalkan atau melepas |
 | GET | `/api/facility-services` | - | layanan fasilitas yang ditambahkan petugas (filter `facility_id='...'`) |
 | POST / PATCH / DELETE | `/api/facility-services[/:id]` | Bearer (petugas) | tambah, ubah, hapus layanan fasilitasnya sendiri `{ name, schedule, fee, layanan_rutin }` |
-| GET | `/api/service-hours` | - | jam layanan fasilitas dan jadwal praktik dokter (WIB) |
-| POST / PATCH / DELETE | `/api/service-hours[/:id]` | Bearer (petugas, dokter) | `{ service?, hari, jam_mulai, jam_selesai, durasi_slot_menit, kuota }` |
+| GET | `/api/service-hours` | - | jam layanan fasilitas, jadwal praktik dokter, dan jam konsultasi dokter (WIB) |
+| POST / PATCH / DELETE | `/api/service-hours[/:id]` | Bearer (petugas, dokter) | `{ service?, keperluan?, hari, jam_mulai, jam_selesai, durasi_slot_menit, kuota }`; dokter: `keperluan` `home_service` (bawaan) atau `konsultasi` (tanpa slot dan kuota) |
 | GET | `/api/service-slots?service=ID&from=&to=` | - | slot tersedia satu layanan (bawaan 14 hari, maks 31 hari) |
-| GET | `/api/doctors?konsultasi=1&home_service=1` | - | dokter aktif, profil publik saja |
+| GET | `/api/doctors?konsultasi=1&home_service=1` | - | dokter aktif, profil publik saja, dengan `tersedia_sekarang` dan `tersedia_berikutnya` |
+| GET | `/api/doctors/:id` | - | profil publik satu dokter aktif |
 | GET | `/api/doctors/:id/slots?from=&to=` | - | slot home service tersedia seorang dokter |
 | GET / POST | `/api/appointments` | Bearer | daftar jadwal; orang tua membuat jadwal tambahan `{ child, facility_id, service, scheduled_at, notes }`, petugas membuat jadwal wajib `{ child, service, scheduled_at }` |
 | GET / PATCH | `/api/appointments/:id` | Bearer | status, pindah (`scheduled_at`), konfirmasi hadir (`konfirmasi_orang_tua: "hadir"`) |
@@ -265,6 +266,23 @@ Orang tua boleh mencatat **kapan saja tanpa jadwal** (pencatatan bebas, `appoint
 `appointment` diisi, jadwal itu harus jadwal wajib milik anak yang sama, lalu jadwal ditandai
 `selesai_mandiri`. `catatan_orang_tua` hanya ada di data sebelum kontrak 1.4.1. Petugas membaca
 pengukuran yang terhubung ke jadwal di fasilitasnya, termasuk hasil ukur mandiri.
+
+**Aturan hari H** (kontrak 1.4.2): ukur sendiri yang mengirim `appointment` jadwal wajib hanya
+diterima kalau tanggal hari ini (WIB) dan tanggal `measured_at` (WIB) sama dengan tanggal
+`scheduled_at` jadwal itu (WIB). Di luar hari itu dibalas `400` "Ukur sendiri untuk jadwal wajib hanya
+bisa dilakukan pada hari pemeriksaan." Pencatatan tanpa `appointment` tetap boleh kapan saja.
+`/api/next-checkup` hanya menawarkan aksi `ukur_mandiri` pada hari pemeriksaan.
+
+**Profil dokter untuk pilih dokter.** Selain spesialisasi dan biaya home service, dokter punya
+`tempat_praktik`, `biaya_konsultasi` (0 = biaya belum dicantumkan, bukan gratis), dan
+`jadwal_konsultasi`: jam dokter biasanya membalas konsultasi, per hari dalam WIB. Supaya tidak ada
+struktur ganda, jam konsultasi disimpan di `service_hours` yang sama dengan jadwal praktik home
+service, dibedakan dengan `keperluan` (`home_service` atau `konsultasi`). Dokter mengubah
+`tempat_praktik` dan `biaya_konsultasi` lewat `PATCH /api/auth/records/:id`, dan jam konsultasinya
+lewat `/api/service-hours` dengan `keperluan: "konsultasi"`. `GET /api/doctors` dan
+`/api/doctors/:id` menghitung `tersedia_sekarang` (waktu sekarang WIB berada di jam konsultasi) dan
+`tersedia_berikutnya` (waktu mulai berikutnya dalam UTC, kosong kalau sedang tersedia atau tanpa
+jadwal). Ini informasi saja: konsultasi ke dokter yang sedang tidak tersedia tetap diterima.
 
 **Posisi ukur dan koreksi 0,7 cm.** `posisi_ukur` (`berbaring`/`berdiri`, opsional) dicatat bersama
 hasil ukur. Sesuai Permenkes RI No. 2 Tahun 2020, Lampiran BAB II (Berita Negara RI 2020 No. 7,
@@ -441,7 +459,8 @@ Akun demo untuk pengujian (dibuat oleh migrasi `1796600100_akun_demo.js` dan `17
 |---|---|---|---|
 | demo@jejaktumbuh.id | demo12345 | orang_tua | Raka (balita, lahir 1 Nov 2024) dan Salsa (8 tahun, lahir 15 Agu 2018), masing-masing dengan riwayat pengukuran |
 | petugas.dago@jejaktumbuh.id | petugas12345 | petugas | terhubung ke UPTD Puskesmas Dago (`fspkmdago000001`) |
-| dokter@jejaktumbuh.id | dokter12345 | dokter | "dr. Demo JejakTumbuh" |
+| dokter@jejaktumbuh.id | dokter12345 | dokter | "dr. Demo JejakTumbuh": home service dan konsultasi |
+| dokter.kedua@jejaktumbuh.id | dokter12345 | dokter | "dr. Contoh Kedua": hanya konsultasi (migrasi `1796602300_profil_dokter_konsultasi.js`) |
 
 Nama, akun, dan angka pengukuran akun demo adalah data contoh, bukan orang atau data anak sungguhan.
 Akun petugas dan dokter lain dibuat admin lewat dashboard PocketBase (isi `role` dan, untuk petugas,
@@ -500,6 +519,7 @@ bisa dicoba langsung dari browser di https://jejaktumbuh.stei.fun/api/docs/ (spe
 | Fasilitas kesehatan | 12 fasilitas di Kota Bandung yang dikumpulkan tim (`recommendation-service/data/facilities.json`). Jadwal dan nomor telepon dapat berubah, jadi sebaiknya dikonfirmasi ke fasilitas. ID fasilitas tetap diberikan migrasi `1796600700_id_tetap_fasilitas.js` |
 | Layanan fasilitas (`facility_services`) | Diisi petugas fasilitas lewat API. **Data contoh** (migrasi `1796601700_slot_layanan.js`): layanan rutin "Penimbangan dan pengukuran anak" UPTD Puskesmas Dago (`lydagorutin0001`), Sen-Kam 07:30-11:00 dan Jum-Sab 07:30-10:00, slot 30 menit, kuota 5, biaya belum dicantumkan. Angka ini disepakati tim sebagai contoh, bukan jadwal resmi puskesmas |
 | Profil dan jadwal praktik dokter demo | **Data contoh** (migrasi `1796601800_profil_dokter.js`): "Dokter umum (data contoh)", Coblong, Kota Bandung, Rp150.000, Sen-Jum 15:00-18:00, slot 60 menit, kuota 1. Bukan dokter sungguhan |
+| Tempat praktik, biaya konsultasi, dan jam konsultasi dokter contoh | **Data contoh** (migrasi `1796602300_profil_dokter_konsultasi.js`): dokter demo "Praktik dokter demo, Coblong, Kota Bandung (data contoh)", Rp50.000, konsultasi Sen-Jum 19:00-21:00 WIB; dokter contoh kedua "Klinik contoh JejakTumbuh, Kota Bandung (data contoh)", biaya belum dicantumkan, konsultasi Sen-Sab 07:00-12:00 WIB. Angka dan jam dibuat tim sebagai contoh, bukan tarif atau jadwal sungguhan |
 | Jadwal, home service, konsultasi | Dibuat pengguna lewat API (jadwal wajib dibuat cron). Biaya home service dari profil dokter dan pembayarannya hanya simulasi |
 | Frekuensi jadwal wajib | Keputusan tim (sebulan sekali), merujuk anjuran Buku KIA 2024, https://kesprimkom.kemkes.go.id/assets/uploads/contents/others/Buku_KIA_2024.pdf |
 | Panduan ukur mandiri (`panduan_ukur.js`) | Permenkes RI No. 2 Tahun 2020 (Lampiran BAB II, posisi ukur dan koreksi 0,7 cm); Keputusan Dirjen Kesehatan Primer dan Komunitas No. HK.02.02/B/576/2025 tentang Petunjuk Teknis Pemantauan Pertumbuhan (Lampiran 1, langkah menimbang dan mengukur); Buku KIA 2024. URL lengkap ada di respons endpoint |

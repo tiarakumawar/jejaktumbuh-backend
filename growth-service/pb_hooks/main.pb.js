@@ -148,9 +148,14 @@ onRecordDeleteRequest((e) => {
 }, "service_hours");
 
 // Daftar dokter aktif (profil publik saja) dan slot home service seorang dokter (publik).
-// Lewat gateway: GET /api/doctors?konsultasi=1&home_service=1, GET /api/doctors/{id}/slots
+// Lewat gateway: GET /api/doctors?konsultasi=1&home_service=1, GET /api/doctors/{id},
+// GET /api/doctors/{id}/slots
 routerAdd("GET", "/api/doctors", (e) => {
   return require(`${__hooks}/akses.js`).daftarDokter(e);
+});
+
+routerAdd("GET", "/api/doctors/{id}", (e) => {
+  return require(`${__hooks}/akses.js`).detailDokter(e);
 });
 
 routerAdd("GET", "/api/doctors/{id}/slots", (e) => {

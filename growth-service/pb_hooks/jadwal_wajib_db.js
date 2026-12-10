@@ -180,6 +180,9 @@ function jadwalBerikutnya(e) {
     },
     aksi,
     slot_pindah: aksi.includes("pindah") && j.getString("service") ? `/api/service-slots?service=${j.getString("service")}` : null,
+    catatan: aksi.includes("ukur_mandiri") || !aksi.includes("pindah")
+      ? ""
+      : `Ukur sendiri untuk jadwal ini hanya bisa dilakukan pada hari pemeriksaan (${wib.toISOString().slice(0, 10)} WIB).`,
   });
 }
 

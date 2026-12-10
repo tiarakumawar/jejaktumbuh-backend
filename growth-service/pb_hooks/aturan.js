@@ -14,6 +14,7 @@ const BIDANG_AKUN_TERKUNCI = ["role", "facility_id", "status_akun", "alasan_peno
 // Field profil publik dokter (disimpan di users, diubah sendiri oleh dokter).
 const BIDANG_PROFIL_DOKTER = [
   "spesialisasi", "keterangan", "area_layanan", "biaya_home_service", "terima_konsultasi", "terima_home_service",
+  "tempat_praktik", "biaya_konsultasi",
 ];
 
 // Perpindahan status yang boleh dilakukan setiap peran: { statusAsal: [statusTujuan, ...] }.
@@ -60,6 +61,10 @@ const NAMA_PERAN = { orang_tua: "orang tua", petugas: "petugas", dokter: "dokter
 function cekProfilDokter(profil) {
   if (String(profil.spesialisasi || "").trim().length < 3) {
     return "Isi spesialisasi dokter (minimal 3 karakter), misalnya Dokter umum atau Dokter spesialis anak.";
+  }
+  if (profil.biaya_konsultasi !== undefined && profil.biaya_konsultasi !== null && profil.biaya_konsultasi !== "") {
+    const b = Number(profil.biaya_konsultasi);
+    if (!Number.isInteger(b) || b < 0) return "Biaya konsultasi harus bilangan bulat 0 atau lebih (0 berarti biaya belum dicantumkan).";
   }
   if (profil.terima_home_service) {
     if (String(profil.area_layanan || "").trim().length < 3) {
@@ -213,16 +218,24 @@ function cekUbahJadwalJenis(peran, jenis, lama, baru) {
 // Orang tua boleh mencatat kapan saja tanpa jadwal (pencatatan bebas, sumber mandiri). Kalau
 // appointment diisi, jadwal itu harus jadwal wajib milik anak yang sama dan akan ditandai
 // selesai_mandiri. catatan_orang_tua hanya tersisa untuk data sebelum kontrak 1.4.1.
+// Aturan hari H (kontrak 1.4.2): ukur sendiri untuk jadwal wajib hanya pada hari pemeriksaan, yaitu
+// tanggal hari ini (WIB) dan tanggal measured_at (WIB) sama dengan tanggal scheduled_at (WIB).
+// info.hari_ini, info.tanggal_ukur, dan jadwal.tanggal_jadwal adalah tanggal WIB YYYY-MM-DD.
 // Petugas tetap wajib lewat jadwal di fasilitasnya (sumber faskes).
+const PESAN_HARI_H = "Ukur sendiri untuk jadwal wajib hanya bisa dilakukan pada hari pemeriksaan.";
+
+// true kalau hari ini dan tanggal ukur sama-sama tanggal jadwal (semua tanggal WIB).
+function hariPemeriksaan(hariIni, tanggalUkur, tanggalJadwal) {
+  return Boolean(tanggalJadwal) && hariIni === tanggalJadwal && tanggalUkur === tanggalJadwal;
+}
+
 function tentukanSumberUkur(info, jadwal) {
   if (info.peran === "orang_tua") {
     if (!jadwal) return { sumber: "mandiri" };
     if (jadwal.child !== info.child) return { error: "Jadwal ini bukan untuk anak yang dipilih." };
     if (jadwal.jenis !== "wajib") return { error: "Ukur mandiri hanya untuk jadwal pemeriksaan wajib." };
     if (!["menunggu", "dikonfirmasi"].includes(jadwal.status)) return { error: "Jadwal ini sudah selesai atau dibatalkan." };
-    if (jadwal.bulan_wajib && info.tanggal_ukur.slice(0, 7) < jadwal.bulan_wajib) {
-      return { error: `Pengukuran mandiri harus dilakukan di bulan jadwal wajib (${jadwal.bulan_wajib}) atau sesudahnya.` };
-    }
+    if (!hariPemeriksaan(info.hari_ini, info.tanggal_ukur, jadwal.tanggal_jadwal)) return { error: PESAN_HARI_H };
     return { sumber: "mandiri" };
   }
   if (info.peran === "petugas") {
@@ -324,6 +337,7 @@ function cekPesanKonsultasi(peran, idPengirim, konsultasi) {
 
 module.exports = {
   PERAN, STATUS_AKUN, TRANSISI, BIDANG_BOLEH_UBAH, BIDANG_AKUN_TERKUNCI, BIDANG_PROFIL_DOKTER,
+  PESAN_HARI_H, hariPemeriksaan,
   aturPendaftaran, cekProfilDokter, pesanAkunBelumAktif, cekUbahAkun, aturAkunAdmin, cekBidangUbah, cekTransisi, cekWaktuMendatang,
   cekPembayaran, cekDokterDipilih, cekPesanKonsultasi, cekAlasanTolak, bidangTersembunyi,
   rencanaPengajuan, akibatDiterima, cekPindahJadwal, cekUbahJadwalJenis, tentukanSumberUkur,

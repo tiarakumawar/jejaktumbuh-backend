@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: JejakTumbuh API
-  version: 1.4.1
+  version: 1.4.2
   description: |
     API publik JejakTumbuh untuk pemantauan tumbuh kembang anak usia **0 sampai 18 tahun**
     (0-228 bulan). Tugas Besar TST x PAWM 2026, tema Health & Wellbeing.
@@ -14,6 +14,19 @@ info:
       - Kategori status mengikuti Permenkes RI No. 2 Tahun 2020 (lihat README).
     - **recommendation-service**: fasilitas kesehatan anak di Bandung dan artikel gizi,
       tumbuh kembang, serta kesehatan gigi anak beserta sumbernya.
+
+    **Perubahan kontrak 1.4.2:**
+    1. Aturan hari H: `POST /measurements` oleh orang tua dengan `appointment` jadwal wajib hanya
+       diterima kalau tanggal hari ini (WIB) dan tanggal `measured_at` (WIB) sama dengan tanggal
+       `scheduled_at` jadwal itu (WIB). Di luar itu `400` "Ukur sendiri untuk jadwal wajib hanya bisa
+       dilakukan pada hari pemeriksaan." Pencatatan tanpa `appointment` tetap boleh kapan saja.
+       `/next-checkup` hanya menawarkan aksi `ukur_mandiri` pada hari H.
+    2. Profil dokter: `tempat_praktik`, `biaya_konsultasi` (0 = biaya belum dicantumkan), dan
+       `jadwal_konsultasi` (jam dokter biasanya membalas, per hari dalam WIB). Jam konsultasi disimpan
+       di `/service-hours` dengan `keperluan: konsultasi` (struktur yang sama dengan jadwal praktik).
+       `GET /doctors` dan endpoint baru `GET /doctors/{id}` menampilkan field itu serta
+       `tersedia_sekarang` dan `tersedia_berikutnya`. Konsultasi ke dokter yang sedang tidak tersedia
+       tetap diterima. Dokter contoh kedua: `dokter.kedua@jejaktumbuh.id`.
 
     **Perubahan kontrak 1.4.1:**
     1. Pencatatan bebas: orang tua tetap bisa `POST /measurements` kapan saja tanpa `appointment`;
@@ -75,6 +88,7 @@ info:
     | demo@jejaktumbuh.id | demo12345 | orang_tua (punya 2 anak contoh) |
     | petugas.dago@jejaktumbuh.id | petugas12345 | petugas UPTD Puskesmas Dago (`fspkmdago000001`) |
     | dokter@jejaktumbuh.id | dokter12345 | dokter (profil dan jadwal praktik data contoh) |
+    | dokter.kedua@jejaktumbuh.id | dokter12345 | dokter contoh kedua, hanya konsultasi (data contoh) |
 
     **Hak akses:** data milik akun lain dibalas `404`. Peran yang tidak sesuai, field yang tidak
     boleh diubah, atau perpindahan status yang tidak diizinkan dibalas `403` dengan pesan berbahasa
@@ -302,6 +316,8 @@ paths:
                 biaya_home_service: { type: integer, minimum: 0, description: 'Rupiah; wajib > 0 kalau terima_home_service' }
                 terima_konsultasi: { type: boolean }
                 terima_home_service: { type: boolean }
+                tempat_praktik: { type: string, maxLength: 200, description: 'Nama faskes, klinik, atau praktik mandiri' }
+                biaya_konsultasi: { type: integer, minimum: 0, description: 'Rupiah; 0 = biaya belum dicantumkan (bukan gratis)' }
             examples:
               orangTua: { summary: Orang tua, value: { name: Budi Santoso, email: budi@contoh.id, password: rahasia123, passwordConfirm: rahasia123, role: orang_tua } }
               petugas: { summary: Petugas puskesmas, value: { name: Sari, email: sari@contoh.id, password: rahasia123, passwordConfirm: rahasia123, role: petugas, facility_id: fspkmdago000001 } }
@@ -369,7 +385,9 @@ paths:
       description: |
         `id` adalah `record.id` dari hasil login. Boleh mengubah `name`, `phone`, dan `address`.
         Akun dokter juga boleh mengubah profil dokternya (`spesialisasi`, `keterangan`, `area_layanan`,
-        `biaya_home_service`, `terima_konsultasi`, `terima_home_service`); akun lain 403.
+        `biaya_home_service`, `terima_konsultasi`, `terima_home_service`, `tempat_praktik`,
+        `biaya_konsultasi`); akun lain 403. Jadwal konsultasi diubah lewat `/service-hours`
+        (`keperluan: konsultasi`).
         Ganti kata sandi dengan mengirim `oldPassword`, `password`, dan `passwordConfirm`; setelah itu
         token lama tidak berlaku dan aplikasi perlu login ulang.
         `role`, `facility_id`, `status_akun`, dan `alasan_penolakan` hanya bisa diubah admin (403).
@@ -386,11 +404,14 @@ paths:
                 name: { type: string }
                 phone: { type: string, description: 'Angka, spasi, +, -, dan tanda kurung' }
                 address: { type: string }
+                tempat_praktik: { type: string, description: Hanya dokter }
+                biaya_konsultasi: { type: integer, minimum: 0, description: 'Hanya dokter; 0 = biaya belum dicantumkan' }
                 oldPassword: { type: string }
                 password: { type: string, minLength: 8 }
                 passwordConfirm: { type: string }
             examples:
               profil: { summary: Ubah profil, value: { name: Budi Santoso, phone: 0812-3456-789, address: 'Jl. Contoh 1, Bandung' } }
+              dokter: { summary: Dokter mengubah tempat praktik dan biaya konsultasi, value: { tempat_praktik: 'Klinik Contoh, Kota Bandung', biaya_konsultasi: 75000 } }
               sandi: { summary: Ganti kata sandi, value: { oldPassword: rahasia123, password: baru12345, passwordConfirm: baru12345 } }
       responses:
         '200':
@@ -596,7 +617,9 @@ paths:
         - orang tua tanpa `appointment` (pencatatan bebas, kapan saja): `mandiri`;
         - orang tua dengan `appointment` (opsional): harus jadwal **wajib** anak itu (status
           menunggu/dikonfirmasi); `mandiri`, lalu jadwal menjadi `selesai_mandiri` (terpenuhi).
-          Tanggal ukur tidak boleh sebelum bulan jadwal wajib (`bulan_wajib`);
+          **Aturan hari H:** hanya diterima kalau tanggal hari ini (WIB) dan tanggal `measured_at`
+          (WIB) sama dengan tanggal `scheduled_at` jadwal itu (WIB); di luar itu 400. Mengubah
+          `measured_at` hasil ukur ini ke tanggal lain juga ditolak 400;
         - petugas dengan `appointment` berstatus dikonfirmasi di fasilitasnya: `faskes`, lalu jadwal
           menjadi `selesai`. Petugas tanpa `appointment` ditolak 400.
         Satu jadwal hanya punya satu pengukuran. Dokter ditolak 403.
@@ -676,6 +699,7 @@ paths:
                   value: { status: 400, message: 'Usia anak saat pengukuran harus 0 sampai 228 bulan (di bawah 19 tahun), sedangkan usia anak pada tanggal pengukuran ini 240 bulan.', data: {} }
                 tanggal: { summary: Tanggal di masa depan, value: { status: 400, message: Tanggal pengukuran tidak boleh di masa depan., data: {} } }
                 anak: { summary: Anak tidak ditemukan, value: { status: 400, message: Data anak tidak ditemukan., data: {} } }
+                hariH: { summary: Ukur sendiri di luar hari pemeriksaan, value: { status: 400, message: Ukur sendiri untuk jadwal wajib hanya bisa dilakukan pada hari pemeriksaan., data: {} } }
                 bukanWajib: { summary: Ukur mandiri untuk jadwal tambahan, value: { status: 400, message: Ukur mandiri hanya untuk jadwal pemeriksaan wajib., data: {} } }
                 sudahAda: { summary: Jadwal sudah punya pengukuran, value: { status: 400, message: Jadwal ini sudah punya hasil pengukuran., data: {} } }
                 posisi: { summary: Posisi tidak valid, value: { status: 400, message: Posisi ukur (posisi_ukur) harus berbaring atau berdiri., data: {} } }
@@ -944,7 +968,7 @@ paths:
         Jadwal **wajib**:
         - **Orang tua**: TIDAK bisa membatalkan (403). Pilihannya: `konfirmasi_orang_tua: hadir`
           (hanya saat `dikonfirmasi`, tidak bisa ditarik), pindah slot, atau ukur mandiri lewat
-          `POST /measurements` dengan `appointment`.
+          `POST /measurements` dengan `appointment` (hanya pada hari pemeriksaan, WIB).
         - **Petugas**: `dikonfirmasi` ke `selesai` atau `dibatalkan` (`menunggu` ke `dikonfirmasi` atau
           `dibatalkan`), atau pindah (konfirmasi hadir direset ke `belum`).
 
@@ -1149,6 +1173,8 @@ paths:
       description: |
         `doctor` **wajib**: dokter aktif yang menerima konsultasi (`GET /doctors?konsultasi=1`). Hanya
         dokter itu yang melihat dan membalas. Dokter itu bisa membaca data anak untuk menjawab.
+        Konsultasi ke dokter yang sedang tidak tersedia (`tersedia_sekarang: false`) **tetap diterima**;
+        dokter biasanya membalas pada jam konsultasinya (`tersedia_berikutnya`).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -1400,7 +1426,9 @@ paths:
       summary: Jam layanan fasilitas dan jadwal praktik dokter (tanpa login)
       description: |
         Satu baris per hari. `hari` 1 = Senin sampai 7 = Minggu; jam dalam **WIB**. Baris layanan
-        fasilitas punya `service` dan `facility_id`; baris jadwal praktik dokter punya `doctor`.
+        fasilitas punya `service` dan `facility_id`; baris dokter punya `doctor` dan `keperluan`:
+        `home_service` (jadwal praktik dengan slot dan kuota) atau `konsultasi` (jam dokter biasanya
+        membalas konsultasi, `durasi_slot_menit` dan `kuota` bernilai 0).
         Data contoh: layanan rutin UPTD Puskesmas Dago (Sen-Kam 07:30-11:00, Jum-Sab 07:30-10:00,
         slot 30 menit, kuota 5) dan dokter demo (Sen-Jum 15:00-18:00, slot 60 menit, kuota 1).
       parameters:
@@ -1427,16 +1455,20 @@ paths:
       summary: Tambah jam layanan (petugas untuk layanannya) atau jadwal praktik (dokter)
       description: |
         - **Petugas**: wajib `service` milik fasilitasnya; `facility_id` diisi server.
-        - **Dokter**: tanpa `service`; `doctor` diisi dirinya (untuk slot home service).
+        - **Dokter**: tanpa `service`; `doctor` diisi dirinya. `keperluan` `home_service` (bawaan, untuk
+          slot home service) atau `konsultasi` (cukup `hari`, `jam_mulai`, `jam_selesai`).
         Validasi: `jam_mulai` < `jam_selesai` (format HH:MM), rentang habis dibagi
-        `durasi_slot_menit` (5-240), `kuota` 1-100, tidak bertabrakan dengan jam lain di hari yang sama.
+        `durasi_slot_menit` (5-480), `kuota` 1-500, tidak bertabrakan dengan jam lain (keperluan yang
+        sama) di hari yang sama. Jam konsultasi hanya dicek format dan tabrakannya.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ServiceHourInput' }
-            example: { service: lydagorutin0001, hari: 1, jam_mulai: '13:00', jam_selesai: '14:00', durasi_slot_menit: 30, kuota: 3 }
+            examples:
+              petugas: { summary: Petugas, jam layanan fasilitas, value: { service: lydagorutin0001, hari: 1, jam_mulai: '13:00', jam_selesai: '14:00', durasi_slot_menit: 30, kuota: 3 } }
+              konsultasi: { summary: Dokter, jam konsultasi, value: { keperluan: konsultasi, hari: 6, jam_mulai: '19:00', jam_selesai: '21:00' } }
       responses:
         '200':
           description: Jam dibuat
@@ -1541,8 +1573,10 @@ paths:
       summary: Daftar dokter aktif (tanpa login, tanpa cache)
       description: |
         Hanya akun `dokter` dengan `status_akun = aktif`, hanya field publik (tanpa email, telepon,
-        atau alamat). `biaya_home_service` 0 berarti biaya belum dicantumkan (`biaya_keterangan`).
-        Dokter demo adalah data contoh, bukan dokter sungguhan.
+        atau alamat). Biaya 0 berarti biaya belum dicantumkan (`biaya_keterangan`,
+        `biaya_konsultasi_keterangan`). `tersedia_sekarang` dan `tersedia_berikutnya` dihitung saat
+        request dari `jadwal_konsultasi` (WIB). Dokter demo dan dokter contoh kedua adalah data
+        contoh, bukan dokter sungguhan.
       parameters:
         - { name: konsultasi, in: query, description: '1 = hanya yang menerima konsultasi', schema: { type: string, enum: ['1', '0'] } }
         - { name: home_service, in: query, description: '1 = hanya yang menerima home service', schema: { type: string, enum: ['1', '0'] } }
@@ -1559,6 +1593,31 @@ paths:
                   - type: object
                     properties:
                       items: { type: array, items: { $ref: '#/components/schemas/DoctorPublic' } }
+  /doctors/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Dokter]
+      summary: Profil publik satu dokter aktif (tanpa login, tanpa cache)
+      description: Sama dengan item `GET /doctors`. ID yang bukan dokter aktif dibalas 404.
+      responses:
+        '200':
+          description: Profil dokter
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DoctorPublic' }
+              example:
+                id: ID_DOKTER
+                name: dr. Demo JejakTumbuh
+                spesialisasi: Dokter umum (data contoh)
+                tempat_praktik: Praktik dokter demo, Coblong, Kota Bandung (data contoh)
+                biaya_konsultasi: 50000
+                biaya_konsultasi_keterangan: ''
+                terima_konsultasi: true
+                jadwal_konsultasi: [{ hari: 1, nama_hari: Senin, jam_mulai: '19:00', jam_selesai: '21:00' }]
+                tersedia_sekarang: false
+                tersedia_berikutnya: '2026-12-11 12:00:00.000Z'
+        '404': { $ref: '#/components/responses/NotFound' }
   /doctors/{id}/slots:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:
@@ -1595,7 +1654,8 @@ paths:
       summary: Jadwal pemeriksaan wajib berikutnya seorang anak (orang tua)
       description: |
         Jadwal wajib terdekat yang masih `menunggu`/`dikonfirmasi` beserta aksi yang tersedia
-        (`konfirmasi_hadir`, `pindah`, `ukur_mandiri`) dan tautan slot untuk pindah. `jadwal` null
+        (`konfirmasi_hadir` sebelum jam jadwal, `pindah`, dan `ukur_mandiri` hanya pada hari
+        pemeriksaan WIB; di hari lain `catatan` menjelaskannya) dan tautan slot untuk pindah. `jadwal` null
         kalau belum ada (misalnya anak belum terhubung ke faskes; lihat `catatan`).
 
         Jadwal wajib dibuat otomatis sekali sehari (01:00 WIB) untuk anak yang terhubung ke faskes
@@ -2067,6 +2127,8 @@ components:
             biaya_home_service: { type: integer, description: 'Profil dokter, rupiah; 0 = belum dicantumkan', example: 0 }
             terima_konsultasi: { type: boolean, description: Profil dokter }
             terima_home_service: { type: boolean, description: Profil dokter }
+            tempat_praktik: { type: string, description: Profil dokter, example: '' }
+            biaya_konsultasi: { type: integer, description: 'Profil dokter, rupiah; 0 = belum dicantumkan', example: 0 }
             phone: { type: string, example: '' }
             address: { type: string, description: Alamat bawaan untuk home service, example: '' }
     AuthResponse:
@@ -2231,14 +2293,15 @@ components:
             usia_bulan: { type: integer, description: Hanya untuk petugas }
     ServiceHourInput:
       type: object
-      required: [hari, jam_mulai, jam_selesai, durasi_slot_menit, kuota]
+      required: [hari, jam_mulai, jam_selesai]
       properties:
         service: { type: string, description: 'Wajib untuk petugas; kosong untuk dokter' }
+        keperluan: { type: string, enum: [home_service, konsultasi], description: 'Hanya dokter; bawaan home_service. Tidak bisa diubah setelah dibuat' }
         hari: { type: integer, minimum: 1, maximum: 7, description: '1 = Senin ... 7 = Minggu' }
         jam_mulai: { type: string, description: 'HH:MM WIB', example: '07:30' }
         jam_selesai: { type: string, description: 'HH:MM WIB', example: '11:00' }
-        durasi_slot_menit: { type: integer, minimum: 5, maximum: 240, example: 30 }
-        kuota: { type: integer, minimum: 1, maximum: 100, description: Jumlah pemesanan per slot, example: 5 }
+        durasi_slot_menit: { type: integer, minimum: 5, maximum: 480, description: 'Wajib kecuali keperluan konsultasi (diisi 0)', example: 30 }
+        kuota: { type: integer, minimum: 1, maximum: 500, description: 'Jumlah pemesanan per slot; wajib kecuali keperluan konsultasi (diisi 0)', example: 5 }
     ServiceHour:
       allOf:
         - $ref: '#/components/schemas/Record'
@@ -2270,6 +2333,21 @@ components:
         biaya_keterangan: { type: string, description: '"Biaya belum dicantumkan" kalau 0' }
         terima_konsultasi: { type: boolean }
         terima_home_service: { type: boolean }
+        tempat_praktik: { type: string, example: 'Praktik dokter demo, Coblong, Kota Bandung (data contoh)' }
+        biaya_konsultasi: { type: integer, description: 'Rupiah; 0 = biaya belum dicantumkan (bukan gratis)', example: 50000 }
+        biaya_konsultasi_keterangan: { type: string, description: '"Biaya belum dicantumkan" kalau 0' }
+        jadwal_konsultasi:
+          type: array
+          description: Jam dokter biasanya membalas konsultasi (WIB)
+          items:
+            type: object
+            properties:
+              hari: { type: integer, description: '1 = Senin ... 7 = Minggu' }
+              nama_hari: { type: string }
+              jam_mulai: { type: string, example: '19:00' }
+              jam_selesai: { type: string, example: '21:00' }
+        tersedia_sekarang: { type: boolean, description: 'Waktu sekarang (WIB) berada di dalam jadwal_konsultasi; selalu false kalau dokter tidak menerima konsultasi' }
+        tersedia_berikutnya: { type: string, description: 'Waktu mulai jadwal konsultasi berikutnya (UTC); kosong kalau sedang tersedia atau tidak punya jadwal', example: '2026-12-11 12:00:00.000Z' }
         jadwal_praktik:
           type: array
           description: Hanya di daftar dokter

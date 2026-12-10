@@ -153,8 +153,44 @@ function cekPilihSlot(jamList, waktu, terisi, sekarang) {
   return { slot };
 }
 
+// Validasi satu baris jam konsultasi dokter { hari, jam_mulai, jam_selesai } (tanpa slot dan kuota).
+function cekJamKonsultasi(j) {
+  if (!Number.isInteger(j.hari) || j.hari < 1 || j.hari > 7) return "Hari harus angka 1 (Senin) sampai 7 (Minggu).";
+  if (!POLA_JAM.test(j.jam_mulai || "") || !POLA_JAM.test(j.jam_selesai || "")) {
+    return "Jam mulai dan jam selesai wajib diisi dengan format HH:MM (WIB), misalnya 19:00.";
+  }
+  if (menitDari(j.jam_selesai) <= menitDari(j.jam_mulai)) return "Jam selesai harus setelah jam mulai.";
+  return null;
+}
+
+// Ketersediaan dokter menurut jam konsultasinya. jamList: [{ hari, jam_mulai, jam_selesai }] dalam
+// WIB; satu baris berlaku [jam_mulai, jam_selesai) di hari itu (tidak melewati tengah malam).
+// Hari dihitung dari tanggal WIB, bukan UTC. Mengembalikan
+//   { tersedia_sekarang: boolean, tersedia_berikutnya: "YYYY-MM-DD HH:MM:SS.000Z" (UTC) atau "" }.
+// tersedia_berikutnya kosong kalau sedang tersedia atau tidak punya jadwal.
+function ketersediaan(jamList, sekarang) {
+  const kosong = { tersedia_sekarang: false, tersedia_berikutnya: "" };
+  if (!jamList || !jamList.length) return kosong;
+  const kini = sekarang.getTime();
+  const hariIni = tanggalWib(sekarang);
+  // 8 hari (hari ini sampai hari yang sama minggu depan) cukup untuk jadwal mingguan.
+  for (let i = 0; i <= 7; i++) {
+    const tanggal = geserTanggal(hariIni, i);
+    const hari = hariDari(tanggal);
+    const urut = jamList.filter((j) => j.hari === hari).sort((a, b) => menitDari(a.jam_mulai) - menitDari(b.jam_mulai));
+    for (const j of urut) {
+      const mulai = msDari(tanggal, menitDari(j.jam_mulai));
+      const selesai = msDari(tanggal, menitDari(j.jam_selesai));
+      if (mulai <= kini && kini < selesai) return { tersedia_sekarang: true, tersedia_berikutnya: "" };
+      if (mulai > kini) return { tersedia_sekarang: false, tersedia_berikutnya: formatPb(mulai) };
+    }
+  }
+  return kosong;
+}
+
 module.exports = {
   WIB_MS, MAKS_HARI_RENTANG, NAMA_HARI,
   tanggalWib, hariDari, geserTanggal, msDari, formatPb, bacaWaktu, menitDari,
   cekJamLayanan, cekTumpangTindih, rentangSlot, batasRentang, semuaSlot, slotTersedia, cekPilihSlot,
+  cekJamKonsultasi, ketersediaan,
 };

@@ -57,12 +57,15 @@ function profilDokter(rec) {
     biaya_home_service: rec.getFloat("biaya_home_service"),
     terima_konsultasi: rec.getBool("terima_konsultasi"),
     terima_home_service: rec.getBool("terima_home_service"),
+    tempat_praktik: rec.getString("tempat_praktik"),
+    biaya_konsultasi: rec.getFloat("biaya_konsultasi"),
   };
 }
 
 function kosongkanProfilDokter(rec) {
-  for (const b of ["spesialisasi", "keterangan", "area_layanan"]) rec.set(b, "");
+  for (const b of ["spesialisasi", "keterangan", "area_layanan", "tempat_praktik"]) rec.set(b, "");
   rec.set("biaya_home_service", 0);
+  rec.set("biaya_konsultasi", 0);
   rec.set("terima_konsultasi", false);
   rec.set("terima_home_service", false);
 }
@@ -491,13 +494,21 @@ function bacaJam(r) {
     jam_selesai: r.getString("jam_selesai"),
     durasi_slot_menit: r.getInt("durasi_slot_menit"),
     kuota: r.getInt("kuota"),
+    keperluan: r.getString("keperluan"),
   };
 }
 
-// Jam layanan milik satu layanan fasilitas atau satu dokter (pemilik: { service } atau { doctor }).
+// Jam milik satu layanan fasilitas atau satu dokter. pemilik: { service } atau { doctor, keperluan }.
+// Untuk dokter, keperluan home_service (bawaan: jadwal praktik dengan slot) atau konsultasi
+// (jam membalas konsultasi). Keduanya memakai collection service_hours yang sama.
 function jamMilik(pemilik) {
-  const f = pemilik.service ? "service = {:id}" : "doctor = {:id}";
-  return $app.findRecordsByFilter("service_hours", f, "hari,jam_mulai", 0, 0, { id: pemilik.service || pemilik.doctor }).map(bacaJam);
+  if (pemilik.service) {
+    return $app.findRecordsByFilter("service_hours", "service = {:id}", "hari,jam_mulai", 0, 0, { id: pemilik.service }).map(bacaJam);
+  }
+  return $app.findRecordsByFilter(
+    "service_hours", "doctor = {:id} && keperluan = {:k}", "hari,jam_mulai", 0, 0,
+    { id: pemilik.doctor, k: pemilik.keperluan || "home_service" }
+  ).map(bacaJam);
 }
 
 // Jumlah pemesanan aktif per waktu slot { ms: jumlah } untuk satu pemilik dalam rentang UTC [awal, akhir).
@@ -560,25 +571,38 @@ function dataJam(rec) {
   };
 }
 
+// Jam konsultasi hanya berisi hari dan jam (tanpa slot dan kuota). Tumpang tindih hanya dicek
+// terhadap jam dengan keperluan yang sama (dokter boleh membalas konsultasi saat jam praktik).
 function validasiJam(rec, pemilik) {
   const sl = slotLib();
   const j = dataJam(rec);
-  const err = sl.cekJamLayanan(j) || sl.cekTumpangTindih(j, jamMilik(pemilik));
+  const err = pemilik.keperluan === "konsultasi"
+    ? sl.cekJamKonsultasi(j) || sl.cekTumpangTindih(j, jamMilik(pemilik))
+    : sl.cekJamLayanan(j) || sl.cekTumpangTindih(j, jamMilik(pemilik));
   if (err) throw new BadRequestError(err);
 }
 
-// Petugas menambah jam untuk layanan di fasilitasnya; dokter menambah jadwal praktik untuk dirinya.
+// Petugas menambah jam untuk layanan di fasilitasnya. Dokter menambah jadwal praktik home service
+// (keperluan home_service, bawaan) atau jam konsultasi (keperluan konsultasi) untuk dirinya.
 function siapkanJamLayanan(e) {
   wajibPeran(e, ["petugas", "dokter"], "menambah jam layanan");
   if (e.hasSuperuserAuth()) return;
   const rec = e.record;
   if (peranAuth(e) === "dokter") {
     if (rec.getString("service")) throw new ForbiddenError("Dokter hanya bisa menambah jadwal praktiknya sendiri (tanpa service).");
+    const keperluan = rec.getString("keperluan") || "home_service";
+    if (!["home_service", "konsultasi"].includes(keperluan)) throw new BadRequestError("Keperluan harus home_service atau konsultasi.");
+    rec.set("keperluan", keperluan);
     rec.set("doctor", e.auth.id);
     rec.set("facility_id", "");
-    validasiJam(rec, { doctor: e.auth.id });
+    if (keperluan === "konsultasi") {
+      rec.set("durasi_slot_menit", 0);
+      rec.set("kuota", 0);
+    }
+    validasiJam(rec, { doctor: e.auth.id, keperluan });
     return;
   }
+  if (rec.getString("keperluan")) throw new ForbiddenError("Field keperluan hanya untuk jadwal dokter.");
   let layanan;
   try {
     layanan = $app.findRecordById("facility_services", rec.getString("service"));
@@ -598,7 +622,13 @@ function cekUbahJamLayanan(e) {
   wajibAktif(e);
   tolakJika(aturan().cekBidangUbah("service_hours", peranAuth(e), bidangBerubah(e.record)));
   const rec = e.record;
-  validasiJam(rec, rec.getString("service") ? { service: rec.getString("service") } : { doctor: rec.getString("doctor") });
+  if (rec.getString("keperluan") === "konsultasi") {
+    rec.set("durasi_slot_menit", 0);
+    rec.set("kuota", 0);
+  }
+  validasiJam(rec, rec.getString("service")
+    ? { service: rec.getString("service") }
+    : { doctor: rec.getString("doctor"), keperluan: rec.getString("keperluan") || "home_service" });
 }
 
 function hapusJamLayanan(e) {
@@ -643,8 +673,17 @@ function hitungDaftarSlot(koleksi, pemilik, q) {
 
 // ---- Daftar dokter dan slot home service (publik) ----
 // Hanya field profil publik: tanpa email, telepon, alamat, atau data akun lain.
+// tersedia_sekarang / tersedia_berikutnya dihitung dari jam konsultasi (WIB) pada saat request,
+// hanya untuk dokter yang menerima konsultasi. Ini informasi saja: konsultasi ke dokter yang sedang
+// tidak tersedia tetap diterima (dibalas saat jam konsultasinya).
 function profilPublikDokter(u, denganJadwal) {
+  const sl = slotLib();
   const biaya = u.getFloat("biaya_home_service");
+  const biayaKonsultasi = u.getFloat("biaya_konsultasi");
+  const jamKonsultasi = jamMilik({ doctor: u.id, keperluan: "konsultasi" });
+  const tersedia = u.getBool("terima_konsultasi")
+    ? sl.ketersediaan(jamKonsultasi, new Date())
+    : { tersedia_sekarang: false, tersedia_berikutnya: "" };
   const hasil = {
     id: u.id,
     name: u.getString("name"),
@@ -655,6 +694,14 @@ function profilPublikDokter(u, denganJadwal) {
     biaya_keterangan: biaya > 0 ? "" : "Biaya belum dicantumkan",
     terima_konsultasi: u.getBool("terima_konsultasi"),
     terima_home_service: u.getBool("terima_home_service"),
+    tempat_praktik: u.getString("tempat_praktik"),
+    biaya_konsultasi: biayaKonsultasi,
+    biaya_konsultasi_keterangan: biayaKonsultasi > 0 ? "" : "Biaya belum dicantumkan",
+    jadwal_konsultasi: jamKonsultasi.map((j) => ({
+      hari: j.hari, nama_hari: sl.NAMA_HARI[j.hari], jam_mulai: j.jam_mulai, jam_selesai: j.jam_selesai,
+    })),
+    tersedia_sekarang: tersedia.tersedia_sekarang,
+    tersedia_berikutnya: tersedia.tersedia_berikutnya,
   };
   if (denganJadwal) {
     hasil.jadwal_praktik = jamMilik({ doctor: u.id }).map((j) => ({
@@ -696,6 +743,11 @@ function dokterAktif(id) {
   }
   if (u.getString("role") !== "dokter" || u.getString("status_akun") !== "aktif") throw new NotFoundError("Dokter tidak ditemukan.");
   return u;
+}
+
+// GET /api/doctors/{id} (publik): profil publik satu dokter aktif.
+function detailDokter(e) {
+  return e.json(200, profilPublikDokter(dokterAktif(e.request.pathValue("id")), true));
 }
 
 // GET /api/doctors/{id}/slots?from=YYYY-MM-DD&to=YYYY-MM-DD (publik)
@@ -851,12 +903,17 @@ function siapkanPengukuran(e) {
       if (err instanceof BadRequestError) throw err;
     }
   }
+  const sl = slotLib();
   const tanggal = rec.getString("measured_at") || new Date().toISOString();
   const hasil = aturan().tentukanSumberUkur(
-    { peran, child: rec.getString("child"), facility_auth: e.auth.getString("facility_id"), tanggal_ukur: require(`${__hooks}/slot.js`).tanggalWib(keTanggal(tanggal)) },
+    {
+      peran, child: rec.getString("child"), facility_auth: e.auth.getString("facility_id"),
+      tanggal_ukur: sl.tanggalWib(keTanggal(tanggal)), hari_ini: sl.tanggalWib(new Date()),
+    },
     jadwal ? {
       child: jadwal.getString("child"), jenis: jadwal.getString("jenis"), status: jadwal.getString("status"),
       facility_id: jadwal.getString("facility_id"), bulan_wajib: jadwal.getString("bulan_wajib"),
+      tanggal_jadwal: sl.tanggalWib(keTanggal(jadwal.getString("scheduled_at"))),
     } : null
   );
   if (hasil.error) throw new BadRequestError(hasil.error);
@@ -883,6 +940,16 @@ function cekUbahPengukuran(e) {
   if (asli.getString("sumber") === "faskes") throw new ForbiddenError("Pengukuran dari faskes tidak bisa diubah orang tua.");
   if (e.record.getString("sumber") !== asli.getString("sumber") || e.record.getString("appointment") !== asli.getString("appointment")) {
     throw new ForbiddenError("Field sumber dan appointment pengukuran tidak bisa diubah.");
+  }
+  // Hasil ukur sendiri untuk jadwal wajib: measured_at tetap harus di tanggal pemeriksaan (WIB).
+  const idJadwal = asli.getString("appointment");
+  if (idJadwal && asli.getString("sumber") === "mandiri" && e.record.getString("measured_at") !== asli.getString("measured_at")) {
+    const sl = slotLib();
+    let tanggalJadwal = "";
+    try {
+      tanggalJadwal = sl.tanggalWib(keTanggal($app.findRecordById("appointments", idJadwal).getString("scheduled_at")));
+    } catch (_) {}
+    if (sl.tanggalWib(keTanggal(e.record.getString("measured_at"))) !== tanggalJadwal) throw new BadRequestError(aturan().PESAN_HARI_H);
   }
 }
 
@@ -1048,6 +1115,6 @@ module.exports = {
   siapkanPengajuan, setelahPengajuan, cekUbahPengajuan, setelahUbahPengajuan,
   siapkanPengukuran, setelahPengukuran, cekUbahPengukuran, hapusPengukuran, alamatFasilitas,
   siapkanLayanan, cekUbahLayanan, keteranganBiayaLayanan, siapkanJadwal, cekUbahJadwal,
-  siapkanJamLayanan, cekUbahJamLayanan, hapusJamLayanan, daftarSlotLayanan, hitungDaftarSlot, daftarDokter, daftarSlotDokter, dokterAktif, profilPublikDokter, wajibSlotTersedia, cekKuotaSetelahSimpan, jamMilik, hitungTerisi, siapkanKunjungan, cekUbahKunjungan,
+  siapkanJamLayanan, cekUbahJamLayanan, hapusJamLayanan, daftarSlotLayanan, hitungDaftarSlot, daftarDokter, detailDokter, daftarSlotDokter, dokterAktif, profilPublikDokter, wajibSlotTersedia, cekKuotaSetelahSimpan, jamMilik, hitungTerisi, siapkanKunjungan, cekUbahKunjungan,
   siapkanKonsultasi, cekUbahKonsultasi, siapkanPesan,
 };
