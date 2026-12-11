@@ -475,12 +475,13 @@ suatu usia atau zat, nilainya `null` dan ringkasan tidak membandingkan zat itu.
 
 ## Peran dan akun
 
-Ada empat aktor. **Admin bukan role di `users`**: admin adalah superuser PocketBase yang masuk lewat
-dashboard (port 8191 untuk growth-service, hanya dari jaringan lokal; gateway tidak membuka `/_/`).
+Ada empat aktor, semuanya role di `users` (mulai kontrak 1.5.0). Selain itu ada superuser
+PocketBase yang masuk lewat dashboard (port 8191 untuk growth-service, hanya dari jaringan lokal;
+gateway tidak membuka `/_/`) untuk pengelolaan teknis dan membuat akun admin.
 
 | Aktor | Akun | Dibuat oleh |
 |---|---|---|
-| Admin | superuser PocketBase | `pocketbase superuser upsert` di server |
+| Admin | `users` dengan `role = admin` | superuser lewat dashboard (pendaftaran dengan role admin ditolak) |
 | Orang tua | `users` dengan `role = orang_tua` | daftar sendiri lewat aplikasi |
 | Petugas fasilitas kesehatan | `users` dengan `role = petugas` dan `facility_id` | daftar sendiri, lalu diverifikasi admin |
 | Dokter (mandiri, tidak terikat fasilitas) | `users` dengan `role = dokter` dan profil dokter | daftar sendiri, lalu diverifikasi admin |
@@ -490,6 +491,24 @@ Orang tua langsung `status_akun = aktif`. Dokter dan petugas yang mendaftar lewa
 ("Akunmu masih menunggu verifikasi admin.") sampai admin memverifikasi.
 
 ### Cara admin memverifikasi akun dokter atau petugas
+
+**Lewat API (akun admin, disarankan).** Login sebagai akun admin (contoh
+`admin.demo@jejaktumbuh.id`), lalu:
+
+```bash
+TOKEN=...   # dari POST /api/auth/auth-with-password
+curl -s "http://localhost:8081/api/admin/akun?status_akun=menunggu_verifikasi" -H "Authorization: Bearer $TOKEN"
+curl -s -X PATCH http://localhost:8081/api/admin/akun/ID_AKUN -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"status_akun":"aktif"}'
+curl -s -X PATCH http://localhost:8081/api/admin/akun/ID_AKUN -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"status_akun":"ditolak","alasan_penolakan":"Fasilitas tidak mengonfirmasi."}'
+```
+
+Membuat akun admin baru: dashboard, collection `users`, **New record**, isi email, kata sandi, nama,
+`role = admin` (status kosong menjadi `aktif`). Akun admin tidak bisa mengubah status admin lain atau
+dirinya sendiri; itu hanya lewat dashboard superuser.
+
+**Lewat dashboard (superuser).**
 
 1. Buka dashboard growth-service dari jaringan lokal server: `http://IP_SERVER:8191/_/` (staging di
    laptop: `http://localhost:8191/_/`). Dashboard tidak dibuka lewat gateway atau tunnel.
@@ -546,6 +565,7 @@ Akun demo (data contoh):
 | petugas.dago@jejaktumbuh.id | petugas12345 | petugas UPTD Puskesmas Dago |
 | dokter@jejaktumbuh.id | dokter12345 | dokter |
 | dokter.kedua@jejaktumbuh.id | dokter12345 | dokter (contoh kedua, hanya konsultasi) |
+| admin.demo@jejaktumbuh.id | admin12345 | admin (verifikasi akun dokter dan petugas) |
 
 ---
 

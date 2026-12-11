@@ -74,9 +74,9 @@ onRecordEnrich((e) => {
   e.next();
 }, "children");
 
-// ---- Peran pengguna (orang_tua, petugas, dokter) ----
-// Saat daftar, pengguna memilih role. Orang tua langsung aktif; dokter dan petugas menunggu
-// verifikasi admin. Role, facility_id, status_akun, dan alasan_penolakan hanya bisa diubah admin;
+// ---- Peran pengguna (orang_tua, petugas, dokter, admin) ----
+// Saat daftar, pengguna memilih role orang_tua, petugas, atau dokter (admin ditolak; akun admin
+// hanya dibuat superuser). Orang tua langsung aktif; dokter dan petugas menunggu verifikasi admin. Role, facility_id, status_akun, dan alasan_penolakan hanya bisa diubah admin;
 // pemilik akun boleh mengubah nama, telepon, alamat, kata sandi, dan (dokter) profil dokter.
 onRecordCreateRequest((e) => {
   require(`${__hooks}/akses.js`).siapkanAkunBaru(e);
@@ -211,9 +211,76 @@ onRecordUpdateRequest((e) => {
 }, "consultations");
 
 onRecordCreateRequest((e) => {
-  require(`${__hooks}/akses.js`).siapkanPesan(e);
+  const akses = require(`${__hooks}/akses.js`);
+  const info = akses.siapkanPesan(e);
   e.next();
+  akses.setelahPesan(info);
 }, "consultation_messages");
+
+// belum_dibaca (true/false) untuk orang tua pemilik dan dokter yang dipilih: ada pesan dari pihak
+// lain yang lebih baru dari waktu terakhir ia menandai dibaca.
+onRecordEnrich((e) => {
+  require(`${__hooks}/ringkasan_db.js`).tandaBelumDibaca(e);
+  e.next();
+}, "consultations");
+
+// ---- Penanda sudah dibaca (kontrak 1.5.0), hanya pihak yang terlibat ----
+// Konsultasi: orang tua pemilik atau dokter yang dipilih. Pengajuan faskes dan home service: orang tua.
+routerAdd("POST", "/api/consultations/{id}/dibaca", (e) => {
+  return require(`${__hooks}/ringkasan_db.js`).tandaiDibaca(e, "consultations");
+});
+routerAdd("POST", "/api/facility-links/{id}/dibaca", (e) => {
+  return require(`${__hooks}/ringkasan_db.js`).tandaiDibaca(e, "facility_links");
+});
+routerAdd("POST", "/api/home-visits/{id}/dibaca", (e) => {
+  return require(`${__hooks}/ringkasan_db.js`).tandaiDibaca(e, "home_visits");
+});
+
+// ---- Ringkasan angka untuk badge notifikasi dan dashboard, sesuai peran yang login ----
+// Lewat gateway: GET /api/ringkasan-saya (tidak di-cache)
+routerAdd("GET", "/api/ringkasan-saya", (e) => {
+  return require(`${__hooks}/ringkasan_db.js`).ringkasanSaya(e);
+});
+
+// ---- Peran admin (kontrak 1.5.0): hanya akun dokter dan petugas, dan angka ringkasan ----
+// Akun admin dibuat superuser lewat dashboard (pendaftaran dengan role admin ditolak).
+// Admin tidak bisa membaca record mentah anak, pengukuran, konsultasi, atau pesanan lewat endpoint
+// collection (rule tidak memberi akses ke role admin, karena record itu memuat data kesehatan), dan
+// tidak bisa mengubah role, email, atau kata sandi orang lain. Pemantauan aktivitas tanpa data
+// kesehatan ada di /api/admin/pantau/* dan /api/admin/faskes (kontrak 1.6.0, di bawah).
+// Lewat gateway: GET /api/admin/akun, PATCH /api/admin/akun/{id}, GET /api/admin/ringkasan
+routerAdd("GET", "/api/admin/akun", (e) => {
+  return require(`${__hooks}/ringkasan_db.js`).daftarAkun(e);
+});
+routerAdd("PATCH", "/api/admin/akun/{id}", (e) => {
+  return require(`${__hooks}/ringkasan_db.js`).ubahStatusAkun(e);
+});
+routerAdd("GET", "/api/admin/ringkasan", (e) => {
+  return require(`${__hooks}/ringkasan_db.js`).ringkasanAdmin(e);
+});
+
+// ---- Pemantauan aktivitas oleh admin tanpa data kesehatan (kontrak 1.6.0), hanya baca ----
+// Tanpa berat, tinggi, IMT, z-score, status gizi, topik, pertanyaan, isi pesan, keluhan, dan alamat
+// lengkap; nama anak disamarkan di server (pantau.js). Lewat gateway (prefix /api/admin/, tanpa cache):
+// GET /api/admin/pantau/konsultasi, /kunjungan, /jadwal, /pengukuran, GET /api/admin/faskes[/{id}]
+routerAdd("GET", "/api/admin/pantau/konsultasi", (e) => {
+  return require(`${__hooks}/pantau_db.js`).daftarPantau(e, "konsultasi");
+});
+routerAdd("GET", "/api/admin/pantau/kunjungan", (e) => {
+  return require(`${__hooks}/pantau_db.js`).daftarPantau(e, "kunjungan");
+});
+routerAdd("GET", "/api/admin/pantau/jadwal", (e) => {
+  return require(`${__hooks}/pantau_db.js`).daftarPantau(e, "jadwal");
+});
+routerAdd("GET", "/api/admin/pantau/pengukuran", (e) => {
+  return require(`${__hooks}/pantau_db.js`).daftarPantau(e, "pengukuran");
+});
+routerAdd("GET", "/api/admin/faskes", (e) => {
+  return require(`${__hooks}/pantau_db.js`).daftarFaskes(e);
+});
+routerAdd("GET", "/api/admin/faskes/{id}", (e) => {
+  return require(`${__hooks}/pantau_db.js`).detailFaskes(e);
+});
 
 // ---- Riwayat jajan dari CekJajan (MandaBita) ----
 // Dicatat dan diubah hanya oleh orang tua pemilik anak; dokter terkait hanya membaca (rule).

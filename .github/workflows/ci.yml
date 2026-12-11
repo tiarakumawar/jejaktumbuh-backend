@@ -17,7 +17,7 @@ jobs:
           node-version: 22
       - name: Jalankan tes Node
         # File tes disebut satu per satu (argumen folder tidak didukung semua versi Node)
-        run: node --test growth-service/tests/growth.test.js growth-service/tests/aturan.test.js growth-service/tests/jajan.test.js growth-service/tests/slot.test.js growth-service/tests/jadwal_wajib.test.js growth-service/tests/panduan_ukur.test.js
+        run: node --test growth-service/tests/growth.test.js growth-service/tests/aturan.test.js growth-service/tests/jajan.test.js growth-service/tests/slot.test.js growth-service/tests/jadwal_wajib.test.js growth-service/tests/panduan_ukur.test.js growth-service/tests/ringkasan.test.js growth-service/tests/pantau.test.js
 
   cek-konfigurasi:
     name: Cek docker compose, Nginx, dan skrip deploy/backup

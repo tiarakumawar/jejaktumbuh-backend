@@ -3,7 +3,11 @@
 // node --test (growth-service/tests/aturan.test.js). Hook di akses.js memanggil fungsi di sini
 // lalu mengubah pesan error menjadi respons 400/403.
 
+// Peran yang bisa dipilih saat daftar lewat aplikasi.
 const PERAN = ["orang_tua", "petugas", "dokter"];
+// Semua nilai role di users. admin (kontrak 1.5.0) hanya dibuat superuser lewat dashboard.
+const SEMUA_PERAN = [...PERAN, "admin"];
+const PESAN_DAFTAR_ADMIN = "Akun admin tidak bisa dibuat lewat pendaftaran. Akun admin hanya dibuat pengelola JejakTumbuh. Silakan daftar sebagai orang tua, dokter, atau petugas.";
 
 // Status akun. Orang tua langsung aktif; dokter dan petugas menunggu verifikasi admin.
 const STATUS_AKUN = ["aktif", "menunggu_verifikasi", "ditolak"];
@@ -29,7 +33,8 @@ const TRANSISI = {
     dokter: { menunggu: ["diterima", "ditolak"], diterima: ["selesai"] },
   },
   consultations: {
-    orang_tua: { terbuka: ["ditutup"], ditangani: ["ditutup"] },
+    // menunggu_bayar -> terbuka hanya lewat pembayaran (diisi server), bukan lewat field status.
+    orang_tua: { menunggu_bayar: ["dibatalkan"], terbuka: ["ditutup"], ditangani: ["ditutup"] },
     dokter: { ditangani: ["ditutup"] },
   },
   // Penghubungan anak ke faskes: petugas fasilitas itu menerima atau menolak; orang tua
@@ -50,17 +55,28 @@ const BIDANG_BOLEH_UBAH = {
   appointments: { orang_tua: ["status", "scheduled_at", "konfirmasi_orang_tua"], petugas: ["status", "status_note", "scheduled_at"] },
   // Biaya home service diambil otomatis dari profil dokter saat pesanan dibuat; tidak ada yang bisa mengubahnya.
   home_visits: { orang_tua: ["status", "payment_method", "payment_status"], dokter: ["status", "status_note"] },
-  consultations: { orang_tua: ["status"], dokter: ["status"] },
+  // Biaya konsultasi diambil dari profil dokter saat dibuat; pembayaran hanya oleh orang tua.
+  consultations: { orang_tua: ["status", "payment_method", "payment_status"], dokter: ["status"] },
   facility_links: { orang_tua: ["status"], petugas: ["status", "alasan"] },
 };
 
-const NAMA_PERAN = { orang_tua: "orang tua", petugas: "petugas", dokter: "dokter" };
+const NAMA_PERAN = { orang_tua: "orang tua", petugas: "petugas", dokter: "dokter", admin: "admin" };
+
+// Spesialisasi dokter tetap wajib, berupa teks bebas (tidak ada daftar tetap di server), dengan
+// minimal 3 huruf. Angka dan tanda baca tidak dihitung, jadi "123" atau "..." ditolak.
+// Huruf = karakter yang punya bentuk huruf besar dan kecil berbeda (Latin, termasuk é dan ñ).
+// Sengaja tidak memakai regex \p{L}: mesin JavaScript PocketBase (goja) tidak mendukungnya.
+function jumlahHuruf(teks) {
+  let n = 0;
+  for (const c of String(teks || "")) if (c.toLowerCase() !== c.toUpperCase()) n++;
+  return n;
+}
 
 // Profil dokter: spesialisasi wajib; kalau menerima home service, area layanan dan biaya wajib.
 // profil berisi field BIDANG_PROFIL_DOKTER. Mengembalikan pesan error atau null.
 function cekProfilDokter(profil) {
-  if (String(profil.spesialisasi || "").trim().length < 3) {
-    return "Isi spesialisasi dokter (minimal 3 karakter), misalnya Dokter umum atau Dokter spesialis anak.";
+  if (jumlahHuruf(profil.spesialisasi) < 3) {
+    return "Isi spesialisasi dokter (minimal 3 huruf), misalnya Dokter umum atau Dokter spesialis anak.";
   }
   if (profil.biaya_konsultasi !== undefined && profil.biaya_konsultasi !== null && profil.biaya_konsultasi !== "") {
     const b = Number(profil.biaya_konsultasi);
@@ -86,6 +102,7 @@ function cekProfilDokter(profil) {
 // Mengembalikan { error } atau { role, status_akun, facility_id, profilDikosongkan }.
 function aturPendaftaran(data) {
   const role = data.role || "orang_tua";
+  if (role === "admin") return { error: PESAN_DAFTAR_ADMIN };
   if (!PERAN.includes(role)) return { error: `Role harus salah satu dari: ${PERAN.join(", ")}.` };
   if (role === "orang_tua") return { role, status_akun: "aktif", facility_id: "", profilDikosongkan: true };
   if (role === "petugas") {
@@ -109,13 +126,13 @@ function cekUbahAkun(bidangBerubah, peran) {
   return null;
 }
 
-// Akun yang dibuat atau diubah admin (superuser): hanya petugas yang terhubung ke fasilitas.
-// Dokter mandiri dan orang tua tidak punya facility_id (dikosongkan). Petugas wajib punya facility_id.
+// Akun yang dibuat atau diubah superuser (dashboard): hanya petugas yang terhubung ke fasilitas.
+// Dokter mandiri, orang tua, dan admin tidak punya facility_id (dikosongkan). Petugas wajib punya facility_id.
 // Status kosong menjadi aktif (akun buatan admin). Menolak akun wajib menulis alasan_penolakan;
 // alasan dikosongkan kalau status bukan ditolak.
 // Mengembalikan { facility_id, status_akun, alasan_penolakan } yang harus disimpan, atau { error }.
 function aturAkunAdmin(role, facilityId, statusAkun, alasan) {
-  if (!PERAN.includes(role)) return { error: `Role harus salah satu dari: ${PERAN.join(", ")}.` };
+  if (!SEMUA_PERAN.includes(role)) return { error: `Role harus salah satu dari: ${SEMUA_PERAN.join(", ")}.` };
   const status = statusAkun || "aktif";
   if (!STATUS_AKUN.includes(status)) return { error: `status_akun harus salah satu dari: ${STATUS_AKUN.join(", ")}.` };
   const teksAlasan = String(alasan || "").trim();
@@ -319,13 +336,59 @@ function cekDokterDipilih(dokter, layanan) {
   return null;
 }
 
-// Pesan konsultasi: ditolak kalau konsultasi sudah ditutup, atau pengirim bukan orang tua pemilik
-// atau dokter yang dipilih. Balasan pertama dokter yang dipilih menandai konsultasi "ditangani".
-// Mengembalikan { error } atau { ditangani: true } atau {}.
+// ---- Pembayaran simulasi konsultasi (kontrak 1.5.1), mengikuti pola home_visits ----
+// Konsultasi ke dokter dengan biaya_konsultasi > 0 dibuat menunggu_bayar (payment_status
+// belum_bayar). Biaya 0 berarti biaya belum dicantumkan: langsung terbuka, payment_status kosong
+// (tidak ada pembayaran, sama seperti home service berbiaya 0 yang tidak bisa dibayar).
+// Selama menunggu_bayar atau dibatalkan (belum pernah dibayar), dokter tidak melihat konsultasi itu.
+const STATUS_KONSULTASI_TERSEMBUNYI = ["menunggu_bayar", "dibatalkan"];
+const BIDANG_BAYAR_KONSULTASI = ["fee", "payment_status", "payment_method", "paid_at"];
+
+// Data awal pembayaran saat konsultasi dibuat. fee = biaya_konsultasi dokter.
+function awalKonsultasi(fee) {
+  const biaya = Number(fee) > 0 ? Number(fee) : 0;
+  if (biaya > 0) return { fee: biaya, status: "menunggu_bayar", payment_status: "belum_bayar" };
+  return { fee: 0, status: "terbuka", payment_status: "" };
+}
+
+// Klien tidak boleh mengirim field pembayaran saat membuka konsultasi. kunci = nama field di body.
+function cekBidangBayarSaatBuat(kunci) {
+  const dikirim = (kunci || []).filter((k) => BIDANG_BAYAR_KONSULTASI.includes(k));
+  if (!dikirim.length) return null;
+  return `Field ${dikirim.join(", ")} diisi server. Biaya konsultasi diambil dari profil dokter; bayar lewat PATCH setelah konsultasi dibuat.`;
+}
+
+// Membayar konsultasi: PATCH oleh orang tua pemilik dengan payment_method dan payment_status lunas.
+// lama dan baru berisi { status, fee, payment_method, payment_status }.
+// Mengembalikan pesan error atau null. Kalau baru.payment_status lunas dan tidak ada error,
+// hook mengisi paid_at dan mengubah status menjadi terbuka.
+function cekPembayaranKonsultasi(peran, lama, baru) {
+  const bayarBerubah = (lama.payment_status || "") !== (baru.payment_status || "") || (lama.payment_method || "") !== (baru.payment_method || "");
+  if (!bayarBerubah) return null;
+  if (lama.payment_status === "lunas") return "Pembayaran yang sudah lunas tidak bisa diubah.";
+  if (peran !== "orang_tua") return "Hanya orang tua yang bisa melakukan pembayaran.";
+  if (lama.status === "dibatalkan") return "Konsultasi yang sudah dibatalkan tidak bisa dibayar.";
+  if (lama.status !== "menunggu_bayar") return "Konsultasi ini tidak memerlukan pembayaran.";
+  if (baru.status !== lama.status) return "Pembayaran tidak bisa digabung dengan perubahan status. Kirim payment_method dan payment_status saja.";
+  if (baru.payment_status !== "lunas") return "Status pembayaran hanya bisa diubah menjadi lunas.";
+  if (!baru.payment_method) return "Pilih metode pembayaran terlebih dahulu.";
+  if (!(Number(baru.fee) > 0)) return "Biaya konsultasi belum dicantumkan dokter, jadi belum bisa dibayar.";
+  return null;
+}
+
+// Pesan konsultasi: ditolak kalau konsultasi sudah ditutup, belum dibayar, atau dibatalkan, atau
+// pengirim bukan orang tua pemilik atau dokter yang dipilih. Balasan pertama dokter yang dipilih
+// menandai konsultasi "ditangani". Konsultasi yang tersembunyi dari dokter dibalas 404 ke dokter.
+// Mengembalikan { error, kode? } atau { ditangani: true } atau {}.
 function cekPesanKonsultasi(peran, idPengirim, konsultasi) {
+  if (peran === "dokter" && STATUS_KONSULTASI_TERSEMBUNYI.includes(konsultasi.status)) {
+    return { error: "Konsultasi tidak ditemukan.", kode: 404 };
+  }
   if (konsultasi.status === "ditutup") return { error: "Konsultasi sudah ditutup." };
+  if (konsultasi.status === "dibatalkan") return { error: "Konsultasi sudah dibatalkan." };
   if (peran === "orang_tua") {
     if (konsultasi.parent !== idPengirim) return { error: "Konsultasi ini bukan milik akun Anda." };
+    if (konsultasi.status === "menunggu_bayar") return { error: "Selesaikan pembayaran konsultasi dulu sebelum mengirim pesan." };
     return {};
   }
   if (peran === "dokter") {
@@ -336,9 +399,10 @@ function cekPesanKonsultasi(peran, idPengirim, konsultasi) {
 }
 
 module.exports = {
-  PERAN, STATUS_AKUN, TRANSISI, BIDANG_BOLEH_UBAH, BIDANG_AKUN_TERKUNCI, BIDANG_PROFIL_DOKTER,
+  PERAN, SEMUA_PERAN, PESAN_DAFTAR_ADMIN, STATUS_AKUN, jumlahHuruf, TRANSISI, BIDANG_BOLEH_UBAH, BIDANG_AKUN_TERKUNCI, BIDANG_PROFIL_DOKTER,
   PESAN_HARI_H, hariPemeriksaan,
   aturPendaftaran, cekProfilDokter, pesanAkunBelumAktif, cekUbahAkun, aturAkunAdmin, cekBidangUbah, cekTransisi, cekWaktuMendatang,
-  cekPembayaran, cekDokterDipilih, cekPesanKonsultasi, cekAlasanTolak, bidangTersembunyi,
+  cekPembayaran, cekDokterDipilih, cekPesanKonsultasi,
+  STATUS_KONSULTASI_TERSEMBUNYI, BIDANG_BAYAR_KONSULTASI, awalKonsultasi, cekBidangBayarSaatBuat, cekPembayaranKonsultasi, cekAlasanTolak, bidangTersembunyi,
   rencanaPengajuan, akibatDiterima, cekPindahJadwal, cekUbahJadwalJenis, tentukanSumberUkur,
 };

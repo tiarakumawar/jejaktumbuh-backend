@@ -70,10 +70,11 @@ function kosongkanProfilDokter(rec) {
   rec.set("terima_home_service", false);
 }
 
-// Admin adalah superuser PocketBase (dashboard, tidak dibuka di gateway), bukan role di users.
-// Admin memverifikasi akun (status_akun) dan boleh membuat akun langsung. Untuk akun dari admin:
-// dokter dan orang tua tidak punya facility_id (dikosongkan), petugas wajib terhubung ke fasilitas
-// yang benar-benar ada, menolak akun wajib menulis alasan_penolakan.
+// Akun yang dibuat atau diubah superuser PocketBase (dashboard, tidak dibuka di gateway). Superuser
+// juga satu-satunya yang membuat akun role admin (kontrak 1.5.0); admin memverifikasi akun dokter
+// dan petugas lewat /api/admin (ringkasan_db.js). Untuk akun dari superuser: dokter, orang tua, dan
+// admin tidak punya facility_id (dikosongkan), petugas wajib terhubung ke fasilitas yang benar-benar
+// ada, menolak akun wajib menulis alasan_penolakan.
 function aturAkunDariAdmin(e, isUpdate) {
   const rec = e.record;
   const hasil = aturan().aturAkunAdmin(
@@ -192,6 +193,7 @@ function siapkanPengajuan(e) {
   rec.set("alasan", "");
   rec.set("handled_by", "");
   rec.set("decided_at", "");
+  rec.set("dilihat_orang_tua_at", "");
 }
 
 // Setelah pengajuan baru tersimpan: pengajuan menunggu sebelumnya untuk anak yang sama dibatalkan.
@@ -1019,6 +1021,8 @@ function siapkanKunjungan(e) {
   rec.set("payment_method", "");
   rec.set("payment_status", "belum_bayar");
   rec.set("paid_at", "");
+  rec.set("status_diubah_at", "");
+  rec.set("dilihat_orang_tua_at", "");
   return { pemilik: { doctor: dokter.id }, kuota: slot.kuota };
 }
 
@@ -1034,9 +1038,16 @@ function dataBayar(r) {
 // Dokter yang dipilih menerima, menolak, atau menandai selesai (rule: hanya assigned_doctor yang
 // melihat pesanan). Orang tua membatalkan atau membayar (simulasi). Saat diterima, doctor diisi
 // dokter itu (memberi akses ke data anak); saat ditolak, dicatat di rejected_by.
+// Perubahan status oleh selain orang tua mengisi status_diubah_at, supaya terhitung di
+// /api/ringkasan-saya orang tua sampai ia menandai dilihat (POST /api/home-visits/{id}/dibaca).
 function cekUbahKunjungan(e) {
-  if (e.hasSuperuserAuth()) return;
   const rec = e.record;
+  const ubahStatus = (peran) => {
+    if (require(`${__hooks}/ringkasan.js`).perluTandaiStatusDiubah(peran, rec.original().getString("status"), rec.getString("status"))) {
+      rec.set("status_diubah_at", sekarang());
+    }
+  };
+  if (e.hasSuperuserAuth()) return ubahStatus("superuser");
   const peran = cekUbahStatus(e, "home_visits");
   const lama = dataBayar(rec.original());
   const baru = dataBayar(rec);
@@ -1052,42 +1063,75 @@ function cekUbahKunjungan(e) {
   if (lama.payment_status !== "lunas" && baru.payment_status === "lunas") {
     rec.set("paid_at", new Date().toISOString().replace("T", " "));
   }
+  ubahStatus(peran);
 }
 
 // ---- Konsultasi asinkron (consultations dan consultation_messages) ----
 
 // Orang tua membuka konsultasi untuk anaknya sendiri dengan memilih dokter (doctor) yang menerima
 // konsultasi. Hanya dokter itu yang melihat dan membalas. Status awal terbuka.
+// Pembayaran simulasi (kontrak 1.5.1): fee diambil dari biaya_konsultasi dokter. Biaya > 0 membuat
+// konsultasi menunggu_bayar (payment_status belum_bayar) dan dokter belum melihatnya; biaya 0 (belum
+// dicantumkan) langsung terbuka dengan payment_status kosong. Field pembayaran kiriman klien ditolak 403.
 function siapkanKonsultasi(e) {
   wajibPeran(e, ["orang_tua"], "membuka konsultasi");
   if (e.hasSuperuserAuth()) return;
   const rec = e.record;
+  const a = aturan();
+  tolakJika(a.cekBidangBayarSaatBuat(Object.keys(e.requestInfo().body || {})));
   const anak = anakMilikSendiri(e);
   if (!rec.getString("doctor")) throw new BadRequestError("Pilih dokter (doctor) untuk konsultasi.");
   const dokter = ambilDokterDipilih(rec.getString("doctor"), "konsultasi");
+  const awal = a.awalKonsultasi(dokter.getFloat("biaya_konsultasi"));
   rec.set("parent", e.auth.id);
   rec.set("child_name", anak.getString("name"));
   rec.set("doctor", dokter.id);
   rec.set("doctor_name", dokter.getString("name"));
-  rec.set("status", "terbuka");
+  rec.set("status", awal.status);
+  rec.set("fee", awal.fee);
+  rec.set("payment_status", awal.payment_status);
+  rec.set("payment_method", "");
+  rec.set("paid_at", "");
   rec.set("closed_at", "");
   rec.set("catatan_sistem", "");
+  // Pertanyaan awal ditulis orang tua sendiri, jadi baginya konsultasi ini sudah dibaca.
+  rec.set("dibaca_orang_tua_at", sekarang());
+  rec.set("dibaca_dokter_at", "");
 }
 
-// Update konsultasi hanya untuk menutupnya (orang tua pemilik atau dokter yang dipilih).
+// Update konsultasi: menutup (orang tua pemilik atau dokter yang dipilih), membatalkan selama
+// menunggu_bayar (orang tua), atau membayar (orang tua: payment_method dan payment_status lunas).
+// Saat lunas, server mengisi paid_at dan membuka konsultasi (status terbuka) untuk dokter.
+// fee dan paid_at tidak bisa diubah siapa pun (cekBidangUbah); dokter tidak bisa mengubah pembayaran.
 function cekUbahKonsultasi(e) {
   if (e.hasSuperuserAuth()) return;
-  cekUbahStatus(e, "consultations");
-  if (e.record.getString("status") === "ditutup" && e.record.original().getString("status") !== "ditutup") {
-    e.record.set("closed_at", sekarang());
+  const rec = e.record;
+  const asli = rec.original();
+  const peran = cekUbahStatus(e, "consultations");
+  const data = (r) => ({
+    status: r.getString("status"), fee: r.getFloat("fee"),
+    payment_method: r.getString("payment_method"), payment_status: r.getString("payment_status"),
+  });
+  const lama = data(asli);
+  const baru = data(rec);
+  tolakJika(aturan().cekPembayaranKonsultasi(peran, lama, baru));
+  if (lama.payment_status !== "lunas" && baru.payment_status === "lunas") {
+    // Dokter yang berhenti menerima konsultasi atau dinonaktifkan sejak konsultasi dibuat tidak bisa dibayar.
+    ambilDokterDipilih(rec.getString("doctor"), "konsultasi");
+    rec.set("paid_at", sekarang());
+    rec.set("status", "terbuka");
+  }
+  if (rec.getString("status") === "ditutup" && asli.getString("status") !== "ditutup") {
+    rec.set("closed_at", sekarang());
   }
 }
 
 // Pesan baru: pengirim diisi akun yang login. Balasan pertama dokter yang dipilih mengubah status
-// konsultasi menjadi ditangani.
+// konsultasi menjadi ditangani. Pengirim dianggap sudah membaca utas sampai saat itu
+// (dibaca_orang_tua_at atau dibaca_dokter_at diisi waktu sekarang).
 function siapkanPesan(e) {
   wajibPeran(e, ["orang_tua", "dokter"], "mengirim pesan konsultasi");
-  if (e.hasSuperuserAuth()) return;
+  if (e.hasSuperuserAuth()) return null;
   const rec = e.record;
   const peran = peranAuth(e);
   const idKonsultasi = rec.getString("consultation");
@@ -1100,13 +1144,19 @@ function siapkanPesan(e) {
   const hasil = aturan().cekPesanKonsultasi(peran, e.auth.id, {
     status: k.getString("status"), parent: k.getString("parent"), doctor: k.getString("doctor"),
   });
-  if (hasil.error) throw new ForbiddenError(hasil.error);
-  if (hasil.ditangani) {
-    k.set("status", "ditangani");
-    $app.save(k);
-  }
+  if (hasil.error) throw hasil.kode === 404 ? new NotFoundError(hasil.error) : new ForbiddenError(hasil.error);
   rec.set("sender", e.auth.id);
   rec.set("sender_role", peran);
+  return { idKonsultasi, peran, ditangani: Boolean(hasil.ditangani) };
+}
+
+// Setelah pesan tersimpan: status ditangani (balasan pertama dokter) dan penanda dibaca pengirim.
+function setelahPesan(info) {
+  if (!info) return;
+  const k = $app.findRecordById("consultations", info.idKonsultasi);
+  if (info.ditangani) k.set("status", "ditangani");
+  k.set(info.peran === "dokter" ? "dibaca_dokter_at" : "dibaca_orang_tua_at", sekarang());
+  $app.save(k);
 }
 
 module.exports = {
@@ -1116,5 +1166,5 @@ module.exports = {
   siapkanPengukuran, setelahPengukuran, cekUbahPengukuran, hapusPengukuran, alamatFasilitas,
   siapkanLayanan, cekUbahLayanan, keteranganBiayaLayanan, siapkanJadwal, cekUbahJadwal,
   siapkanJamLayanan, cekUbahJamLayanan, hapusJamLayanan, daftarSlotLayanan, hitungDaftarSlot, daftarDokter, detailDokter, daftarSlotDokter, dokterAktif, profilPublikDokter, wajibSlotTersedia, cekKuotaSetelahSimpan, jamMilik, hitungTerisi, siapkanKunjungan, cekUbahKunjungan,
-  siapkanKonsultasi, cekUbahKonsultasi, siapkanPesan,
+  siapkanKonsultasi, cekUbahKonsultasi, siapkanPesan, setelahPesan,
 };

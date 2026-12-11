@@ -36,8 +36,35 @@ test("daftar dokter: wajib profil, status menunggu verifikasi, tanpa fasilitas",
   assert.equal(a.aturPendaftaran({ role: "dokter", spesialisasi: "Dokter umum", terima_konsultasi: true }).error, undefined);
 });
 
-test("daftar dengan role tidak dikenal (termasuk admin) ditolak", () => {
-  assert.match(a.aturPendaftaran({ role: "admin" }).error, /Role harus salah satu/);
+test("daftar dengan role admin ditolak dengan pesan ramah; role tidak dikenal ditolak", () => {
+  const h = a.aturPendaftaran({ role: "admin" });
+  assert.equal(h.error, a.PESAN_DAFTAR_ADMIN);
+  assert.match(h.error, /tidak bisa dibuat lewat pendaftaran/);
+  assert.match(h.error, /daftar sebagai orang tua, dokter, atau petugas/);
+  assert.equal(h.role, undefined);
+  assert.match(a.aturPendaftaran({ role: "superadmin" }).error, /Role harus salah satu dari: orang_tua, petugas, dokter\./);
+});
+
+test("akun dari superuser boleh role admin, tanpa fasilitas", () => {
+  assert.deepEqual(a.aturAkunAdmin("admin", "fspkmdago000001", "", ""),
+    { status_akun: "aktif", alasan_penolakan: "", facility_id: "" });
+  assert.match(a.aturAkunAdmin("superadmin", "", "", "").error, /Role harus salah satu/);
+});
+
+test("spesialisasi dokter wajib minimal 3 huruf, teks bebas tanpa daftar tetap", () => {
+  const dasar = { terima_konsultasi: true };
+  assert.equal(a.cekProfilDokter({ ...dasar, spesialisasi: "THT" }), null);
+  assert.equal(a.cekProfilDokter({ ...dasar, spesialisasi: "Sp.A" }), null);
+  assert.equal(a.cekProfilDokter({ ...dasar, spesialisasi: "Dokter gigi anak" }), null);
+  assert.equal(a.cekProfilDokter({ ...dasar, spesialisasi: "Ahli tumbuh kembang (bebas ditulis)" }), null);
+  for (const salah of ["", "   ", "Sp", "123", "1.2-3", "A 1 B"]) {
+    assert.match(a.cekProfilDokter({ ...dasar, spesialisasi: salah }), /minimal 3 huruf/, salah);
+  }
+  assert.equal(a.jumlahHuruf("Sp.A 2"), 3);
+  assert.equal(a.jumlahHuruf("Dokter umum (uji)"), 13);
+  assert.equal(a.jumlahHuruf("Pédiatre"), 8);
+  // Tidak boleh bergantung pada regex \p{L} (tidak didukung goja di PocketBase)
+  assert.doesNotMatch(a.jumlahHuruf.toString(), /\\p\{/);
 });
 
 test("akun belum aktif: pesan menunggu verifikasi atau alasan penolakan", () => {
@@ -254,9 +281,11 @@ test("verifikasi admin: status kosong menjadi aktif, menolak wajib alasan", () =
   assert.match(a.aturAkunAdmin("dokter", "", "diblokir").error, /status_akun harus/);
 });
 
-test("admin bukan role di users", () => {
+test("admin adalah role di users (kontrak 1.5.0), tetapi tidak bisa dipilih saat daftar", () => {
   assert.ok(!a.PERAN.includes("admin"));
-  assert.match(a.aturAkunAdmin("admin", "").error, /Role harus salah satu/);
+  assert.ok(a.SEMUA_PERAN.includes("admin"));
+  assert.equal(a.aturAkunAdmin("admin", "").error, undefined);
+  assert.equal(a.aturPendaftaran({ role: "admin" }).error, a.PESAN_DAFTAR_ADMIN);
 });
 
 // ---------- Status dibatalkan (semua collection) ----------
@@ -497,4 +526,96 @@ test("profil dokter: tempat_praktik dan biaya_konsultasi hanya untuk dokter, bia
   assert.equal(a.cekProfilDokter({ ...dasar, biaya_konsultasi: 50000 }), null);
   assert.match(a.cekProfilDokter({ ...dasar, biaya_konsultasi: -1 }), /Biaya konsultasi/);
   assert.match(a.cekProfilDokter({ ...dasar, biaya_konsultasi: 1.5 }), /Biaya konsultasi/);
+});
+
+// ---------- Pembayaran simulasi konsultasi (kontrak 1.5.1) ----------
+
+const BELUM = { status: "menunggu_bayar", fee: 50000, payment_method: "", payment_status: "belum_bayar" };
+const bayar = (perubahan, peran = "orang_tua", lama = BELUM) => a.cekPembayaranKonsultasi(peran, lama, { ...lama, ...perubahan });
+
+test("konsultasi berbiaya dibuat menunggu_bayar; biaya 0 langsung terbuka tanpa status bayar", () => {
+  assert.deepEqual(a.awalKonsultasi(50000), { fee: 50000, status: "menunggu_bayar", payment_status: "belum_bayar" });
+  for (const nol of [0, "", null, undefined, -5]) {
+    assert.deepEqual(a.awalKonsultasi(nol), { fee: 0, status: "terbuka", payment_status: "" }, String(nol));
+  }
+});
+
+test("klien tidak boleh mengirim fee atau field pembayaran saat membuka konsultasi", () => {
+  assert.equal(a.cekBidangBayarSaatBuat(["child", "doctor", "topic", "question"]), null);
+  for (const f of ["fee", "payment_status", "payment_method", "paid_at"]) {
+    assert.match(a.cekBidangBayarSaatBuat(["child", f]), new RegExp(`${f} diisi server`), f);
+  }
+});
+
+test("bayar konsultasi: orang tua dengan metode dan lunas", () => {
+  for (const m of ["transfer_bank", "e_wallet", "tunai"]) {
+    assert.equal(bayar({ payment_method: m, payment_status: "lunas" }), null, m);
+  }
+  assert.equal(bayar({}), null); // tidak menyentuh pembayaran
+});
+
+test("bayar konsultasi ditolak: tanpa metode, status selain lunas, hanya ganti metode", () => {
+  assert.match(bayar({ payment_status: "lunas" }), /Pilih metode pembayaran/);
+  assert.match(bayar({ payment_method: "tunai", payment_status: "belum_bayar" }), /hanya bisa diubah menjadi lunas/);
+  assert.match(bayar({ payment_method: "tunai" }), /hanya bisa diubah menjadi lunas/);
+  assert.match(bayar({ payment_method: "tunai", payment_status: "" }), /hanya bisa diubah menjadi lunas/);
+});
+
+test("bayar konsultasi ditolak: dokter, petugas, dan admin tidak boleh mengubah pembayaran", () => {
+  for (const peran of ["dokter", "petugas", "admin"]) {
+    assert.match(bayar({ payment_method: "tunai", payment_status: "lunas" }, peran), /Hanya orang tua/, peran);
+  }
+  assert.match(a.cekBidangUbah("consultations", "dokter", ["payment_status"]), /payment_status/);
+  assert.match(a.cekBidangUbah("consultations", "dokter", ["payment_method"]), /payment_method/);
+  assert.match(a.cekBidangUbah("consultations", "petugas", ["payment_status"]), /tidak boleh mengubah data ini/);
+});
+
+test("fee dan paid_at tidak bisa diubah siapa pun lewat PATCH", () => {
+  for (const peran of ["orang_tua", "dokter"]) {
+    assert.match(a.cekBidangUbah("consultations", peran, ["fee"]), /fee/, peran);
+    assert.match(a.cekBidangUbah("consultations", peran, ["paid_at"]), /paid_at/, peran);
+  }
+  assert.equal(a.cekBidangUbah("consultations", "orang_tua", ["payment_method", "payment_status"]), null);
+});
+
+test("pembayaran lunas tidak bisa diubah lagi", () => {
+  const lunas = { status: "terbuka", fee: 50000, payment_method: "tunai", payment_status: "lunas" };
+  assert.match(bayar({ payment_method: "e_wallet" }, "orang_tua", lunas), /sudah lunas tidak bisa diubah/);
+  assert.match(bayar({ payment_status: "belum_bayar" }, "orang_tua", lunas), /sudah lunas tidak bisa diubah/);
+  assert.match(bayar({ payment_status: "" }, "dokter", lunas), /sudah lunas tidak bisa diubah/);
+  assert.equal(bayar({ status: "ditutup" }, "orang_tua", lunas), null); // menutup tetap boleh
+});
+
+test("bayar konsultasi ditolak: tanpa biaya, sudah terbuka, dibatalkan, atau digabung perubahan status", () => {
+  const gratis = { status: "terbuka", fee: 0, payment_method: "", payment_status: "" };
+  assert.match(bayar({ payment_method: "tunai", payment_status: "lunas" }, "orang_tua", gratis), /tidak memerlukan pembayaran/);
+  const batal = { ...BELUM, status: "dibatalkan" };
+  assert.match(bayar({ payment_method: "tunai", payment_status: "lunas" }, "orang_tua", batal), /dibatalkan tidak bisa dibayar/);
+  assert.match(bayar({ payment_method: "tunai", payment_status: "lunas", status: "terbuka" }), /tidak bisa digabung/);
+  assert.match(bayar({ payment_method: "tunai", payment_status: "lunas", status: "dibatalkan" }), /tidak bisa digabung/);
+  assert.match(bayar({ payment_method: "tunai", payment_status: "lunas" }, "orang_tua", { ...BELUM, fee: 0 }), /belum dicantumkan/);
+});
+
+test("status menunggu_bayar: orang tua boleh membatalkan, tidak bisa membuka sendiri", () => {
+  assert.equal(a.cekTransisi("consultations", "orang_tua", "menunggu_bayar", "dibatalkan"), null);
+  assert.ok(a.cekTransisi("consultations", "orang_tua", "menunggu_bayar", "terbuka"), "terbuka hanya lewat bayar");
+  assert.ok(a.cekTransisi("consultations", "orang_tua", "menunggu_bayar", "ditutup"));
+  assert.ok(a.cekTransisi("consultations", "orang_tua", "terbuka", "dibatalkan"), "yang sudah terbuka ditutup, bukan dibatalkan");
+  assert.ok(a.cekTransisi("consultations", "orang_tua", "dibatalkan", "menunggu_bayar"), "dibatalkan status akhir");
+  assert.ok(a.cekTransisi("consultations", "dokter", "menunggu_bayar", "dibatalkan"));
+  assert.ok(a.cekTransisi("consultations", "dokter", "menunggu_bayar", "terbuka"));
+});
+
+test("pesan konsultasi: menunggu_bayar dan dibatalkan ditolak; dokter mendapat 404", () => {
+  const k = (status) => ({ status, parent: "ot1", doctor: "dk1" });
+  assert.match(a.cekPesanKonsultasi("orang_tua", "ot1", k("menunggu_bayar")).error, /Selesaikan pembayaran/);
+  assert.match(a.cekPesanKonsultasi("orang_tua", "ot1", k("dibatalkan")).error, /dibatalkan/);
+  for (const s of ["menunggu_bayar", "dibatalkan"]) {
+    assert.deepEqual(a.cekPesanKonsultasi("dokter", "dk1", k(s)), { error: "Konsultasi tidak ditemukan.", kode: 404 }, s);
+  }
+  // Orang tua lain tetap ditolak sebagai bukan pemilik
+  assert.match(a.cekPesanKonsultasi("orang_tua", "ot2", k("menunggu_bayar")).error, /bukan milik akun Anda/);
+  // Setelah dibayar (terbuka) alur lama berlaku
+  assert.deepEqual(a.cekPesanKonsultasi("orang_tua", "ot1", k("terbuka")), {});
+  assert.deepEqual(a.cekPesanKonsultasi("dokter", "dk1", k("terbuka")), { ditangani: true });
 });

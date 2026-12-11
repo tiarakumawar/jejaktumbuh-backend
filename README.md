@@ -201,6 +201,17 @@ Semua endpoint daftar memakai format PocketBase `{ page, perPage, totalItems, to
 | GET / POST | `/api/snack-logs` | Bearer | riwayat jajan; orang tua mencatat `{ child, eaten_at, name, serving_size, serving_unit, portions, gula_g, natrium_mg, lemak_g, cekjajan_result }` |
 | GET / PATCH / DELETE | `/api/snack-logs/:id` | Bearer | lihat (orang tua, dokter terkait), ubah atau hapus (orang tua) |
 | GET | `/api/snack-summary?child=ID&from=&to=` | Bearer | ringkasan gula, natrium, lemak dari jajanan satu anak (bawaan 7 hari terakhir) |
+| GET | `/api/ringkasan-saya` | Bearer | angka badge notifikasi dan dashboard sesuai peran yang login (tidak di-cache) |
+| POST | `/api/consultations/:id/dibaca` | Bearer (orang tua pemilik, dokter yang dipilih) | tandai konsultasi sudah dibaca |
+| POST | `/api/facility-links/:id/dibaca`, `/api/home-visits/:id/dibaca` | Bearer (orang tua pemilik) | tandai pengajuan faskes atau pesanan home service sudah dilihat |
+| GET | `/api/admin/akun?status_akun=&role=` | Bearer (admin) | akun dokter dan petugas, tanpa field privat |
+| PATCH | `/api/admin/akun/:id` | Bearer (admin) | `{ status_akun: "aktif" \| "ditolak", alasan_penolakan }` |
+| GET | `/api/admin/ringkasan` | Bearer (admin) | angka saja: pengguna per peran dan status, anak, pengukuran, jadwal bulan ini, konsultasi, home service |
+| GET | `/api/admin/pantau/konsultasi?status=&dokter=&dari=&sampai=` | Bearer (admin) | aktivitas konsultasi tanpa topik, pertanyaan, dan isi pesan; nama anak disamarkan |
+| GET | `/api/admin/pantau/kunjungan?status=&dokter=&dari=&sampai=` | Bearer (admin) | home service tanpa alamat lengkap dan keluhan |
+| GET | `/api/admin/pantau/jadwal?faskes=&status=&dari=&sampai=` | Bearer (admin) | jadwal pemeriksaan tanpa catatan |
+| GET | `/api/admin/pantau/pengukuran?sumber=&faskes=&dari=&sampai=` | Bearer (admin) | kapan dan di mana pengukuran dicatat, tanpa berat, tinggi, IMT, z-score, dan status gizi |
+| GET | `/api/admin/faskes`, `/api/admin/faskes/:id` | Bearer (admin) | layanan aktif dan jam per hari, jumlah petugas aktif, anak terhubung, jadwal bulan ini; rincian memuat nama petugas |
 
 Profil anak punya field `facility_id` (faskes yang terhubung). Mulai kontrak 1.4.0 field ini **tidak bisa
 dikirim** lewat `POST`/`PATCH /api/children` (`403`): orang tua mengajukan lewat `/api/facility-links`,
@@ -208,13 +219,15 @@ dan `facility_id` serta `facility_name` diisi server setelah petugas faskes mene
 
 ### Peran pengguna dan alur layanan
 
-Ada empat aktor. **Admin bukan role di `users`**: admin adalah superuser PocketBase yang bekerja lewat
-dashboard (tidak dibuka di gateway, hanya dari jaringan lokal) dan satu-satunya yang memverifikasi
-akun dokter dan petugas. Role di `users` ada tiga dan dipilih saat daftar:
+Ada empat aktor, dan mulai kontrak 1.5.0 keempatnya adalah role di `users`. Tiga role dipilih saat
+daftar; **`admin` tidak bisa dipilih saat daftar** (ditolak `400` dengan pesan ramah) dan hanya dibuat
+superuser PocketBase lewat dashboard (tidak dibuka di gateway, hanya dari jaringan lokal). Superuser
+tetap ada untuk pengelolaan teknis (artikel, fasilitas, membuat akun admin), tetapi verifikasi akun
+sehari-hari dilakukan akun admin lewat API.
 
 | Peran | Cara mendapat akun | Bisa |
 |---|---|---|
-| admin (superuser, bukan role) | `pocketbase superuser upsert` di server | memverifikasi akun dokter dan petugas (`status_akun`), mengelola artikel dan fasilitas lewat dashboard |
+| `admin` | dibuat superuser di dashboard (collection `users`, `role = admin`); contoh `admin.demo@jejaktumbuh.id` | melihat akun dokter dan petugas per `status_akun`, mengubahnya ke `aktif` atau `ditolak`, dan membaca angka ringkasan. Tidak bisa membaca rincian data anak, pengukuran, konsultasi, atau pesanan |
 | `orang_tua` | daftar sendiri (tanpa `role` juga dianggap orang tua); langsung `aktif` | data anak dan pengukuran, penghubungan faskes, jadwal, home service, konsultasi |
 | `petugas` | daftar dengan `role: "petugas"` dan `facility_id` valid; `menunggu_verifikasi` sampai admin menyetujui | pengajuan faskes, jadwal, layanan, dan jam layanan di fasilitasnya |
 | `dokter` | daftar dengan `role: "dokter"` dan profil dokter; `menunggu_verifikasi` sampai admin menyetujui | profil publik, jadwal praktik, home service dan konsultasi yang memilih dirinya |
@@ -227,13 +240,90 @@ profil). Profil dokter (`spesialisasi`, `keterangan`, `area_layanan`, `biaya_hom
 `terima_konsultasi`, `terima_home_service`) hanya bisa diisi akun dokter. Cara admin memverifikasi
 akun ada di [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#peran-dan-akun).
 
+**Peran admin (kontrak 1.5.0).** Admin memakai tiga route, semuanya hanya untuk `role = admin`
+(peran lain `403`):
+- `GET /api/admin/akun?status_akun=menunggu_verifikasi&role=dokter`: akun dokter dan petugas, berisi
+  `name`, `email`, `role`, `status_akun`, `alasan_penolakan`, `tanggal_daftar`, ditambah `facility_id`
+  dan `facility_name` (petugas) atau `spesialisasi` dan `tempat_praktik` (dokter). Tanpa telepon,
+  alamat, biaya, atau field privat lain.
+- `PATCH /api/admin/akun/:id` dengan `{ "status_akun": "aktif" }` atau
+  `{ "status_akun": "ditolak", "alasan_penolakan": "..." }`. Alasan wajib kalau ditolak dan
+  dikosongkan kalau aktif.
+- `GET /api/admin/ringkasan`: angka saja (pengguna per peran dan status, anak, pengukuran, jadwal
+  bulan ini menurut WIB, konsultasi per status termasuk `menunggu_bayar`, dan pesanan home service per status).
+
+Larangan admin (semuanya dites di `growth-service/tests/ringkasan.test.js` dan diuji curl di staging):
+mengubah role, email, kata sandi, atau field lain akun orang lain (`403`; `PATCH /api/auth/records/:id`
+akun lain `404` oleh rule bawaan); mengubah status admin lain atau dirinya sendiri (`403`); mengubah
+akun orang tua (`403`); membaca **record mentah** anak, pengukuran, konsultasi, pesan, pesanan, jadwal,
+atau riwayat jajan lewat endpoint collection (tidak ada rule collection yang memberi akses ke role
+admin, jadi daftar kosong dan detail `404`). Admin tetap tidak bisa mengubah apa pun di luar
+verifikasi akun.
+
+**Pemantauan aktivitas oleh admin (kontrak 1.6.0).** Admin perlu melihat apakah layanan berjalan
+(konsultasi dibalas, kunjungan terlaksana, jadwal dihadiri, pengukuran tercatat), tetapi tidak perlu
+melihat kondisi kesehatan anak. Karena itu pemantauan memakai route khusus yang hanya baca, berhalaman
+(`page`, `perPage` maks. 100), dan bisa disaring, bukan membuka rule collection:
+
+| Endpoint | Yang terlihat | Yang tidak pernah dikirim | Saringan |
+|---|---|---|---|
+| `/api/admin/pantau/konsultasi` | `id`, `dibuat`, `status`, `payment_status` (null kalau tanpa biaya), `nama_dokter`, `nama_orang_tua`, `nama_anak` (disamarkan), `umur_anak_tahun`, `jumlah_pesan`, `waktu_balasan_terakhir` (pesan dokter terakhir) | topik, pertanyaan, isi pesan | `status`, `dokter` (ID), `dari`, `sampai` (tanggal dibuat) |
+| `/api/admin/pantau/kunjungan` | `id`, `waktu_kunjungan`, `status`, `payment_status`, `nama_dokter` (dokter yang dipilih), `nama_orang_tua`, `nama_anak`, `area` (alamat kasar) | alamat lengkap, keluhan, catatan | `status`, `dokter`, `dari`, `sampai` (waktu kunjungan) |
+| `/api/admin/pantau/jadwal` | `id`, `waktu`, `jenis`, `status`, `konfirmasi_hadir`, `facility_id`, `nama_faskes`, `nama_layanan`, `nama_anak` | catatan orang tua, catatan status | `faskes` (ID), `status`, `dari`, `sampai` |
+| `/api/admin/pantau/pengukuran` | `id`, `tanggal_ukur`, `sumber`, `facility_id` dan `nama_faskes` (kalau lewat jadwal), `nama_anak`, `umur_anak_tahun` (saat diukur) | berat, tinggi, posisi, koreksi, IMT, z-score, status gizi, `perlu_periksa` | `sumber`, `faskes`, `dari`, `sampai` |
+| `/api/admin/faskes[/:id]` | nama, jenis, kota; layanan aktif (yang punya jam) dengan jam per hari; `jumlah_layanan_tanpa_jam`; `jumlah_petugas_aktif`; `jumlah_anak_terhubung`; `jadwal_bulan_ini` (semua status, bulan WIB); rincian: `petugas` (nama dan status akun) | email dan telepon petugas, data anak | `type`, `q` (nama) untuk daftar |
+
+Tanggal `dari`/`sampai` memakai tanggal WIB `YYYY-MM-DD` dan termasuk kedua ujungnya. Saringan yang
+tidak berlaku untuk jenisnya, atau nilainya tidak dikenal, dibalas `400`.
+
+**Alasan privasi.** UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi menggolongkan "data dan
+informasi kesehatan" (Pasal 4 ayat 2 huruf a) dan "data anak" (huruf e) sebagai data pribadi yang
+bersifat spesifik. Pengumpulan data pribadi harus terbatas dan spesifik (Pasal 16 ayat 2 huruf a),
+pemrosesan harus sesuai dengan tujuannya (huruf b), dan pemrosesan data pribadi anak diselenggarakan
+secara khusus (Pasal 25 ayat 1). Tujuan admin adalah memantau jalannya layanan dan menghubungi pengguna, jadi:
+- **Data kesehatan tidak pernah dikirim ke admin.** Query di `pantau_db.js` tidak memilih kolomnya
+  sama sekali, dan setiap baris dibentuk ulang dari daftar kunci yang diizinkan (`pantau.js`). Tes
+  `growth-service/tests/pantau.test.js` memeriksa kunci per kunci bahwa field kesehatan dan isi
+  pesan tidak muncul, walaupun baris mentahnya berisi field itu.
+- **Nama anak disamarkan di server**: huruf pertama dan terakhir, sisanya bintang (`Salsa` → `S***a`;
+  nama 1-2 huruf hanya huruf pertama). Jumlah bintang sama dengan panjang nama. Tanggal lahir tidak
+  dikirim, hanya umur dalam tahun penuh.
+- **Nama orang tua ditampilkan utuh** karena admin perlu menghubungi pengguna; email orang tua tetap
+  tidak dikirim di pemantauan.
+- **Record mentah tetap tertutup**: `/api/children`, `/api/measurements`, `/api/consultations`, dan
+  lainnya tetap kosong/`404` untuk admin, jadi tidak ada jalan pintas ke data lengkap.
+
+**Penanda sudah dibaca dan ringkasan per peran (kontrak 1.5.0).** Konsultasi menyimpan
+`dibaca_orang_tua_at` dan `dibaca_dokter_at`. Satu konsultasi "belum dibaca" bagi satu pihak kalau ada
+pesan dari pihak lain yang lebih baru dari waktu terakhir dibacanya; bagi dokter, pertanyaan awal
+konsultasi dihitung pesan orang tua. `POST /api/consultations/:id/dibaca` mengisi waktu itu (hanya
+orang tua pemilik atau dokter yang dipilih; selain itu `404`), dan mengirim pesan juga menandai utas
+dibaca oleh pengirimnya. Respons konsultasi memuat `belum_dibaca` untuk pihak yang terlibat.
+Untuk badge orang tua, pengajuan faskes punya `dilihat_orang_tua_at` dan home service punya
+`status_diubah_at` (diisi saat dokter mengubah status) serta `dilihat_orang_tua_at`; keduanya
+ditandai lewat `POST /api/facility-links/:id/dibaca` dan `POST /api/home-visits/:id/dibaca`.
+Field penanda diisi server dan tidak bisa diubah lewat `PATCH` (`403`). Saat migrasi
+`1796602500_penanda_dibaca.js`, data lama dianggap sudah dibaca supaya badge tidak langsung penuh.
+
+`GET /api/ringkasan-saya` (tidak di-cache di gateway) membalas `{ peran, waktu, angka }`:
+
+| Peran | Angka |
+|---|---|
+| Orang tua | `konsultasi_belum_dibaca`; `jadwal_wajib_belum_dikonfirmasi_7_hari` (jadwal wajib `dikonfirmasi` dengan `konfirmasi_orang_tua: belum` dalam 7 hari ke depan); `pengajuan_faskes_ditolak_belum_dilihat`; `home_service_status_berubah_belum_dilihat` |
+| Dokter | konsultasi yang belum dibayar atau dibatalkan tidak dihitung. `konsultasi_belum_dibalas` (`terbuka` atau `ditangani`, dan pesan terakhirnya, atau pertanyaan awalnya, dari orang tua); `konsultasi_belum_dibaca`; `home_service_menunggu`; `kunjungan_hari_ini` (diterima atau selesai, tanggal WIB hari ini); `tersedia_sekarang` |
+| Petugas | di fasilitasnya: `pengajuan_menunggu`; `jadwal_hari_ini` (selain dibatalkan dan ditolak); `jadwal_mendatang_belum_dikonfirmasi_orang_tua` (jadwal wajib); `jadwal_hari_ini_belum_diukur` (dikonfirmasi tanpa pengukuran) |
+| Admin | `akun_menunggu_verifikasi` (dokter dan petugas) ditambah semua angka `/api/admin/ringkasan` |
+
+**Spesialisasi dokter** tetap wajib dan berupa teks bebas (tidak ada daftar tetap di server), minimal
+3 huruf; angka dan tanda baca tidak dihitung, jadi "THT" dan "Sp.A" diterima, "12" atau "..." ditolak.
+
 | Data | Status dan siapa yang boleh mengubah |
 |---|---|
 | Penghubungan faskes (`facility_links`) | orang tua mengajukan (`menunggu`); petugas faskes itu → `diterima` atau `ditolak` (wajib `alasan`). Orang tua: `menunggu` → `dibatalkan`, `diterima` → `dilepas`. Satu faskes aktif per anak: pengajuan baru membatalkan pengajuan menunggu sebelumnya; hubungan lama tetap berlaku sampai yang baru diterima, lalu otomatis `dilepas`. Saat dilepas, jadwal wajib mendatang di faskes itu dibatalkan sistem. |
 | Jadwal tambahan | dibuat orang tua (`menunggu`); petugas: → `dikonfirmasi`/`ditolak` (wajib alasan) → `selesai`. Orang tua: membatalkan atau memindah selama `menunggu`/`dikonfirmasi` (yang dikonfirmasi kembali `menunggu` setelah dipindah). |
 | Jadwal wajib | dibuat sistem tiap hari (cron) atau petugas, langsung `dikonfirmasi` dengan `konfirmasi_orang_tua: belum`. Orang tua tidak bisa membatalkan; pilihannya konfirmasi hadir, pindah slot, atau ukur mandiri (→ `selesai_mandiri`). Petugas: memindah (konfirmasi direset), membatalkan, atau mencatat pengukuran faskes (→ `selesai`). |
 | Home service | orang tua memilih dokter dan slot; dokter terpilih: `menunggu` → `diterima` atau `ditolak`, `diterima` → `selesai`. Orang tua: membatalkan selama `menunggu`, atau membayar setelah diterima. |
-| Konsultasi | orang tua memilih dokter; `terbuka` → `ditangani` (otomatis saat dokter itu pertama membalas) → `ditutup` (orang tua pemilik atau dokter itu). Pesan ke konsultasi yang ditutup ditolak. |
+| Konsultasi | orang tua memilih dokter. Dokter dengan `biaya_konsultasi` > 0: dibuat `menunggu_bayar` → `terbuka` (otomatis saat orang tua membayar) atau `dibatalkan` (orang tua). Biaya 0: langsung `terbuka`. Lalu `ditangani` (otomatis saat dokter itu pertama membalas) → `ditutup` (orang tua pemilik atau dokter itu). Pesan ke konsultasi yang belum dibayar, dibatalkan, atau ditutup ditolak. |
 
 **Slot layanan.** Jam layanan (`service_hours`) per hari dalam WIB, dengan `durasi_slot_menit` dan
 `kuota` per slot. `POST /api/appointments` dan `POST /api/home-visits` wajib memakai `scheduled_at`
@@ -308,6 +398,22 @@ standar) dicatat di `todo` dan sengaja tidak diisi.
 (`transfer_bank`, `e_wallet`, `tunai`), status menjadi `lunas` dan `paid_at` diisi server. Tidak ada
 payment gateway dan tidak ada nomor kartu atau rekening yang disimpan.
 
+**Pembayaran konsultasi juga simulasi (kontrak 1.5.1)**, dengan pola yang sama:
+- `fee` diisi server dari `biaya_konsultasi` dokter saat konsultasi dibuat. Klien yang mengirim `fee`,
+  `payment_status`, `payment_method`, atau `paid_at` saat membuat konsultasi ditolak `403`.
+- `fee` > 0: status `menunggu_bayar`, `payment_status: belum_bayar`. Selama itu dokter tidak melihat
+  konsultasinya (`404`, tidak dihitung di `/api/ringkasan-saya` dokter) dan orang tua belum bisa
+  mengirim pesan. Orang tua boleh membatalkan (`status: dibatalkan`).
+- `fee` 0 (biaya belum dicantumkan): langsung `terbuka` dan `payment_status` kosong. Kosong, bukan
+  `lunas`, karena memang tidak ada pembayaran, sama dengan home service berbiaya 0 yang tidak bisa dibayar.
+- Bayar: `PATCH /api/consultations/:id` dengan `{ payment_method, payment_status: "lunas" }`, hanya
+  oleh orang tua pemilik. Server mengisi `paid_at` dan mengubah status ke `terbuka`. Jangan kirim
+  `status` bersamaan (`403`). Kalau dokter sudah berhenti menerima konsultasi atau dinonaktifkan, pembayaran ditolak `400`.
+- Pembayaran `lunas` tidak bisa diubah lagi. Dokter dan peran lain tidak bisa mengubah field
+  pembayaran, dan `fee` serta `paid_at` tidak bisa diubah siapa pun (`403`).
+- Konsultasi yang sudah ada sebelum 1.5.1 dianggap tidak perlu bayar (`fee` 0, `payment_status`
+  kosong), jadi tidak hilang dari dokter.
+
 **Kenapa layanan fasilitas ada di growth-service:** akun petugas ada di growth-service, jadi rule
 PocketBase bisa langsung membandingkan `facility_id` data dengan `facility_id` akun petugas.
 Fasilitasnya sendiri tetap di recommendation-service; growth-service menyimpan ID-nya sebagai teks
@@ -326,10 +432,12 @@ Dipakai untuk semua rule collection (`listRule`, `viewRule`, `createRule`, `upda
 |---|---|---|
 | Tamu (tanpa token) | baca artikel, fasilitas, layanan fasilitas, jam layanan, slot, daftar dokter, panduan ukur; daftar (pilih `orang_tua`, `dokter`, atau `petugas`); login | semua endpoint lain, termasuk profil akun (`401` dari gateway) |
 | Akun belum aktif (`menunggu_verifikasi`/`ditolak`) | login, membaca dan mengubah profil sendiri (kecuali field terkunci) | semua aksi peran (`403` "Akunmu masih menunggu verifikasi admin." atau alasan penolakan) |
-| Orang tua | profil sendiri kecuali `role`/`facility_id`/`status_akun`; CRUD anak (tanpa `facility_id`); pengukuran miliknya (kecuali sumber `faskes`); CRUD riwayat jajan dan ringkasannya; ajukan, batalkan, lepas penghubungan faskes; jadwal tambahan: buat, pindah, batalkan; jadwal wajib: konfirmasi hadir, pindah, ukur mandiri; home service dan konsultasi dengan dokter pilihan, bayar simulasi | data milik orang lain (`404`); field terkunci, `facility_id` anak, membatalkan jadwal wajib, mengubah pengukuran faskes, membatalkan home service yang sudah diterima (`403`) |
+| Orang tua | profil sendiri kecuali `role`/`facility_id`/`status_akun`; CRUD anak (tanpa `facility_id`); pengukuran miliknya (kecuali sumber `faskes`); CRUD riwayat jajan dan ringkasannya; ajukan, batalkan, lepas penghubungan faskes; jadwal tambahan: buat, pindah, batalkan; jadwal wajib: konfirmasi hadir, pindah, ukur mandiri; home service dan konsultasi dengan dokter pilihan, bayar simulasi (home service dan konsultasi), membatalkan konsultasi yang belum dibayar | data milik orang lain (`404`); field terkunci, `facility_id` anak, membatalkan jadwal wajib, mengubah pengukuran faskes, membatalkan home service yang sudah diterima, mengirim `fee`, mengubah pembayaran yang sudah lunas, mengirim pesan sebelum konsultasi dibayar (`403`) |
 | Petugas | profil sendiri kecuali field terkunci; pengajuan faskes ke fasilitasnya (terima, tolak dengan alasan); data dasar anak yang terhubung atau berjadwal di fasilitasnya (nama, jenis kelamin, `usia_bulan`, `pengukuran_terakhir`); jadwal di fasilitasnya: konfirmasi, tolak, selesai, pindah, buat dan batalkan jadwal wajib; mencatat pengukuran lewat jadwal di fasilitasnya dan membaca pengukuran yang terhubung ke jadwal di fasilitasnya; CRUD layanan dan jam layanan fasilitasnya | riwayat jajan, home service, konsultasi, data fasilitas lain, anak yang tidak terhubung (`404`); mengubah atau menghapus anak, pengukuran tanpa jadwal (`403`/`400`) |
-| Dokter | profil sendiri termasuk profil dokter; jadwal praktik (`service_hours` miliknya); pesanan home service yang memilih dirinya (alamat lengkap terlihat setelah ia menerima): terima, tolak, selesaikan; konsultasi yang memilih dirinya: balas, tutup; baca anak, pengukuran, status gizi, dan riwayat jajan hanya untuk anak dari pesanan yang ia terima atau konsultasinya | pesanan atau konsultasi untuk dokter lain, anak yang tidak terkait, jadwal pemeriksaan (`404`); mengubah data anak, pengukuran, riwayat jajan, biaya, atau status pembayaran (`403`) |
-| Admin | superuser PocketBase lewat dashboard (bukan role); memverifikasi akun dokter dan petugas | dashboard tidak dibuka di gateway (`404`) |
+| Dokter | profil sendiri termasuk profil dokter; jadwal praktik (`service_hours` miliknya); pesanan home service yang memilih dirinya (alamat lengkap terlihat setelah ia menerima): terima, tolak, selesaikan; konsultasi yang memilih dirinya: balas, tutup; baca anak, pengukuran, status gizi, dan riwayat jajan hanya untuk anak dari pesanan yang ia terima atau konsultasinya | pesanan atau konsultasi untuk dokter lain, konsultasi yang belum dibayar atau dibatalkan, anak yang tidak terkait, jadwal pemeriksaan (`404`); mengubah data anak, pengukuran, riwayat jajan, biaya, atau status pembayaran home service maupun konsultasi (`403`) |
+| Admin (`role = admin`) | profil sendiri kecuali field terkunci; `GET /api/admin/akun` (dokter dan petugas, per `status_akun`, tanpa field privat); `PATCH /api/admin/akun/:id` hanya `status_akun` (`aktif`/`ditolak`, alasan wajib kalau ditolak) dan `alasan_penolakan`; `GET /api/admin/ringkasan` dan `/api/ringkasan-saya` (angka saja); memantau aktivitas tanpa data kesehatan, hanya baca: `/api/admin/pantau/konsultasi`, `/kunjungan`, `/jadwal`, `/pengukuran` (nama anak disamarkan, nama orang tua utuh) dan `/api/admin/faskes[/:id]` | mengubah apa pun di luar verifikasi akun: role, email, kata sandi, atau field lain akun orang lain, status admin lain atau dirinya sendiri, akun orang tua (`403`); profil akun lain lewat `/api/auth/records/:id` (`404`); record mentah anak, pengukuran, riwayat jajan, jadwal, konsultasi, pesan, pesanan (daftar kosong, detail `404`); berat, tinggi, IMT, z-score, status gizi, topik, pertanyaan, isi pesan, keluhan, alamat lengkap, tanggal lahir, nama anak utuh (tidak pernah dikirim; alasan: UU 27/2022 tentang Pelindungan Data Pribadi, data kesehatan dan data anak adalah data pribadi spesifik); aksi peran lain (`403`); dashboard (`404`) |
+| Superuser (bukan role) | dashboard PocketBase dari jaringan lokal: membuat akun admin, mengelola artikel dan fasilitas | tidak dibuka di gateway (`404`) |
+| Semua peran yang login | `GET /api/ringkasan-saya` (angka sesuai peran); orang tua dan dokter menandai konsultasinya dibaca, orang tua menandai pengajuan faskes dan home service miliknya dilihat | menandai data pihak lain (`404`); semua `/api/admin/*` termasuk `/api/admin/pantau/*` dan `/api/admin/faskes` selain admin (`403`); `role: admin` saat daftar (`400`) |
 
 Catatan penerapan:
 - Pesanan home service yang ditolak dicatat di `rejected_by`, bukan `doctor`, jadi dokter yang
@@ -339,6 +447,10 @@ Catatan penerapan:
 - Perubahan rule ini ada di migrasi `1796601300_matriks_akses.js`, lalu diperbarui oleh migrasi
   `1796601500` sampai `1796602100` (status akun, penghubungan faskes, slot layanan, profil dokter,
   home service dan konsultasi memilih dokter, jadwal wajib). Semuanya punya fungsi down.
+- Role admin ditambah migrasi `1796602400_peran_admin.js` tanpa mengubah rule collection mana pun:
+  tidak ada rule yang menyebut role admin, sehingga admin otomatis tidak bisa membaca data anak,
+  pengukuran, jadwal, konsultasi, atau pesanan. Fungsi down menghapus semua akun admin lalu nilai
+  `admin` dari `users.role`.
 - Data lama saat migrasi: anak yang dulu punya `facility_id` menjadi pengajuan `menunggu` dan
   `facility_id`-nya dikosongkan (anak demo Raka dan Salsa langsung `diterima` di UPTD Puskesmas Dago);
   home service `menunggu` tanpa dokter dibatalkan dengan catatan; konsultasi `terbuka` tanpa dokter
@@ -461,9 +573,10 @@ Akun demo untuk pengujian (dibuat oleh migrasi `1796600100_akun_demo.js` dan `17
 | petugas.dago@jejaktumbuh.id | petugas12345 | petugas | terhubung ke UPTD Puskesmas Dago (`fspkmdago000001`) |
 | dokter@jejaktumbuh.id | dokter12345 | dokter | "dr. Demo JejakTumbuh": home service dan konsultasi |
 | dokter.kedua@jejaktumbuh.id | dokter12345 | dokter | "dr. Contoh Kedua": hanya konsultasi (migrasi `1796602300_profil_dokter_konsultasi.js`) |
+| admin.demo@jejaktumbuh.id | admin12345 | admin | "Admin Demo JejakTumbuh (data contoh)", aktif (migrasi `1796602400_peran_admin.js`) |
 
 Nama, akun, dan angka pengukuran akun demo adalah data contoh, bukan orang atau data anak sungguhan.
-Akun petugas dan dokter lain dibuat admin lewat dashboard PocketBase (isi `role` dan, untuk petugas,
+Akun petugas, dokter, dan admin lain dibuat superuser lewat dashboard PocketBase (isi `role` dan, untuk petugas,
 `facility_id`).
 
 ## Contoh request
@@ -534,7 +647,7 @@ peran, matriks akses, dan perpindahan status (`aturan.js`), ringkasan jajan (`ja
 punya sumber) diuji tanpa PocketBase:
 
 ```bash
-node --test growth-service/tests/growth.test.js growth-service/tests/aturan.test.js growth-service/tests/jajan.test.js growth-service/tests/slot.test.js growth-service/tests/jadwal_wajib.test.js growth-service/tests/panduan_ukur.test.js
+node --test growth-service/tests/growth.test.js growth-service/tests/aturan.test.js growth-service/tests/jajan.test.js growth-service/tests/slot.test.js growth-service/tests/jadwal_wajib.test.js growth-service/tests/panduan_ukur.test.js growth-service/tests/ringkasan.test.js growth-service/tests/pantau.test.js
 ```
 
 ## Menjalankan
