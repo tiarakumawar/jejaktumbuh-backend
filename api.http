@@ -128,3 +128,163 @@ Content-Type: application/json
 
 ### Uji hak akses: tanpa token (hasilnya daftar kosong)
 GET {{baseUrl}}/children
+
+### =====================================================================
+### Peran petugas dan dokter, jadwal, home service, konsultasi
+### Jalankan berurutan. Waktu jadwal harus di masa depan; ganti tanggal bila perlu.
+### =====================================================================
+
+# Token petugas, dokter, dan ID yang dipakai request berikutnya
+@userId = {{login.response.body.$.record.id}}
+@tokenPetugas = {{loginPetugas.response.body.$.token}}
+@tokenDokter = {{loginDokter.response.body.$.token}}
+@layananId = {{layanan.response.body.$.id}}
+@jadwalId = {{jadwal.response.body.$.id}}
+@kunjunganId = {{kunjungan.response.body.$.id}}
+@konsultasiId = {{konsultasi.response.body.$.id}}
+
+### Edit profil orang tua (nama, telepon, alamat)
+PATCH {{baseUrl}}/auth/records/{{userId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Demo Orang Tua",
+  "phone": "0812-0000-0000",
+  "address": "Jl. Contoh No. 1, Bandung"
+}
+
+### Uji hak akses: orang tua mengubah role sendiri (harus 403)
+PATCH {{baseUrl}}/auth/records/{{userId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "role": "dokter" }
+
+### Set puskesmas tempat anak terdaftar (ID tetap fasilitas)
+PATCH {{baseUrl}}/children/{{childId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "facility_id": "fspkmdago000001" }
+
+### Login petugas demo (UPTD Puskesmas Dago)
+# @name loginPetugas
+POST {{baseUrl}}/auth/auth-with-password
+Content-Type: application/json
+
+{ "identity": "petugas.dago@jejaktumbuh.id", "password": "petugas12345" }
+
+### Petugas menambah layanan untuk fasilitasnya (facility_id diisi otomatis)
+# @name layanan
+POST {{baseUrl}}/facility-services
+Authorization: Bearer {{tokenPetugas}}
+Content-Type: application/json
+
+{ "name": "Imunisasi dasar", "schedule": "Selasa 08.00-11.00", "fee": 0 }
+
+### Layanan fasilitas boleh dibaca tanpa login
+GET {{baseUrl}}/facility-services?filter=facility_id='fspkmdago000001'
+
+### Orang tua membuat jadwal pemeriksaan
+# @name jadwal
+POST {{baseUrl}}/appointments
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "child": "{{childId}}",
+  "facility_id": "fspkmdago000001",
+  "service": "{{layananId}}",
+  "scheduled_at": "2027-01-12 01:00:00.000Z",
+  "notes": "Imunisasi campak"
+}
+
+### Petugas melihat jadwal di fasilitasnya
+GET {{baseUrl}}/appointments?filter=status='menunggu'
+Authorization: Bearer {{tokenPetugas}}
+
+### Petugas mengonfirmasi jadwal
+PATCH {{baseUrl}}/appointments/{{jadwalId}}
+Authorization: Bearer {{tokenPetugas}}
+Content-Type: application/json
+
+{ "status": "dikonfirmasi", "status_note": "Datang 15 menit lebih awal" }
+
+### Uji hak akses: orang tua mengonfirmasi sendiri (harus 403)
+PATCH {{baseUrl}}/appointments/{{jadwalId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "status": "selesai" }
+
+### Login dokter demo
+# @name loginDokter
+POST {{baseUrl}}/auth/auth-with-password
+Content-Type: application/json
+
+{ "identity": "dokter@jejaktumbuh.id", "password": "dokter12345" }
+
+### Orang tua memesan home service
+# @name kunjungan
+POST {{baseUrl}}/home-visits
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "child": "{{childId}}",
+  "address": "Jl. Contoh No. 1, Bandung",
+  "scheduled_at": "2027-01-12 03:00:00.000Z",
+  "complaint": "Demam 2 hari"
+}
+
+### Dokter menerima pesanan dan mengisi biaya
+PATCH {{baseUrl}}/home-visits/{{kunjunganId}}
+Authorization: Bearer {{tokenDokter}}
+Content-Type: application/json
+
+{ "status": "diterima", "fee": 150000 }
+
+### Orang tua membayar (simulasi, tanpa nomor kartu atau rekening)
+PATCH {{baseUrl}}/home-visits/{{kunjunganId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "payment_method": "e_wallet", "payment_status": "lunas" }
+
+### Dokter menandai selesai
+PATCH {{baseUrl}}/home-visits/{{kunjunganId}}
+Authorization: Bearer {{tokenDokter}}
+Content-Type: application/json
+
+{ "status": "selesai", "status_note": "Anak diberi obat penurun panas" }
+
+### Orang tua membuka konsultasi
+# @name konsultasi
+POST {{baseUrl}}/consultations
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "child": "{{childId}}",
+  "topic": "Nafsu makan",
+  "question": "Anak susah makan sayur, bagaimana caranya?"
+}
+
+### Dokter membalas (balasan pertama mengambil konsultasi)
+POST {{baseUrl}}/consultation-messages
+Authorization: Bearer {{tokenDokter}}
+Content-Type: application/json
+
+{ "consultation": "{{konsultasiId}}", "body": "Coba sajikan sayur dalam bentuk yang disukai anak." }
+
+### Isi utas konsultasi, urut dari pesan pertama
+GET {{baseUrl}}/consultation-messages?filter=consultation='{{konsultasiId}}'&sort=created
+Authorization: Bearer {{token}}
+
+### Orang tua menutup konsultasi
+PATCH {{baseUrl}}/consultations/{{konsultasiId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "status": "ditutup" }

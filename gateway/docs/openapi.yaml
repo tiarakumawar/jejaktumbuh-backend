@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: JejakTumbuh API
-  version: 1.1.0
+  version: 1.6.0
   description: |
     API publik JejakTumbuh untuk pemantauan tumbuh kembang anak usia **0 sampai 18 tahun**
     (0-228 bulan). Tugas Besar TST x PAWM 2026, tema Health & Wellbeing.
@@ -15,8 +15,139 @@ info:
     - **recommendation-service**: fasilitas kesehatan anak di Bandung dan artikel gizi,
       tumbuh kembang, serta kesehatan gigi anak beserta sumbernya.
 
+    **Perubahan kontrak 1.6.0:** admin memantau aktivitas tanpa data kesehatan.
+    1. Endpoint baru, hanya admin, hanya baca, berhalaman (`page`, `perPage` maks. 100) dan bisa
+       disaring: `GET /admin/pantau/konsultasi`, `/admin/pantau/kunjungan`, `/admin/pantau/jadwal`,
+       `/admin/pantau/pengukuran`, `GET /admin/faskes`, dan `GET /admin/faskes/{id}`.
+    2. Tidak pernah dikirim: berat, tinggi, IMT, z-score, status gizi, topik, pertanyaan, isi pesan,
+       keluhan, alamat lengkap, catatan, dan tanggal lahir. Nama anak disamarkan di server (huruf
+       pertama dan terakhir, sisanya bintang: `S***a`); nama orang tua utuh untuk menghubungi pengguna.
+    3. Admin tetap tidak bisa membaca record mentah lewat `/children`, `/measurements`,
+       `/consultations`, dan lainnya (kosong/404), dan tidak bisa mengubah apa pun di luar verifikasi
+       akun. Peran lain mendapat 403 di semua `/admin/*`.
+    4. Alasan: UU 27/2022 tentang Pelindungan Data Pribadi (data kesehatan dan data anak adalah data
+       pribadi spesifik, Pasal 4 ayat 2 huruf a dan e; pengumpulan terbatas dan spesifik, Pasal 16).
+
+    **Perubahan kontrak 1.5.1:** pembayaran simulasi konsultasi, mengikuti pola home service.
+    1. Field baru konsultasi: `fee` (dari `biaya_konsultasi` dokter saat dibuat; 0 = biaya belum
+       dicantumkan), `payment_status` (`belum_bayar`/`lunas`, kosong kalau tanpa biaya),
+       `payment_method` (`transfer_bank`, `e_wallet`, `tunai`), dan `paid_at` (diisi server).
+       Klien yang mengirim field ini saat `POST /consultations` ditolak `403`.
+    2. Status baru `menunggu_bayar` dan `dibatalkan`. Konsultasi berbiaya dibuat `menunggu_bayar`:
+       dokter belum melihatnya (`404`, tidak dihitung di `/ringkasan-saya` dokter) dan orang tua belum
+       bisa mengirim pesan. Orang tua boleh membatalkannya. Konsultasi berbiaya 0 langsung `terbuka`.
+    3. Bayar: `PATCH /consultations/{id}` dengan `payment_method` dan `payment_status: lunas`, hanya
+       orang tua pemilik. Server mengisi `paid_at` dan mengubah status ke `terbuka`. Pembayaran lunas
+       tidak bisa diubah. Dokter dan peran lain tidak boleh mengubah field pembayaran; `fee` dan
+       `paid_at` tidak bisa diubah siapa pun.
+    4. `/admin/ringkasan` menghitung konsultasi per status termasuk `menunggu_bayar` dan `dibatalkan`.
+    5. Konsultasi yang ada sebelum 1.5.1 dianggap tidak perlu bayar (`fee` 0).
+
+    **Perubahan kontrak 1.5.0:**
+    1. **Peran admin** (`role: admin`, cakupan terbatas). Akun admin hanya dibuat superuser lewat
+       dashboard; `POST /auth/records` dengan `role: admin` dibalas `400` dengan pesan ramah. Admin:
+       `GET /admin/akun` (akun dokter dan petugas, disaring `status_akun`, tanpa field privat),
+       `PATCH /admin/akun/{id}` (`status_akun` ke `aktif` atau `ditolak`; alasan wajib kalau ditolak,
+       dikosongkan kalau aktif), dan `GET /admin/ringkasan` (angka saja). Admin **tidak bisa** mengubah
+       role, email, atau kata sandi orang lain, mengubah status admin lain atau dirinya sendiri,
+       mengubah akun orang tua, atau membaca rincian anak, pengukuran, konsultasi, dan pesanan.
+       Peran lain yang memanggil `/admin/...` dibalas `403`. Akun contoh: `admin.demo@jejaktumbuh.id`.
+    2. **Penanda sudah dibaca.** Field baru `consultations.dibaca_orang_tua_at` dan
+       `dibaca_dokter_at` (diisi server). Konsultasi "belum dibaca" bagi satu pihak kalau ada pesan
+       dari pihak lain yang lebih baru dari waktu terakhir dibacanya (bagi dokter, pertanyaan awal
+       dihitung pesan orang tua). Respons konsultasi memuat `belum_dibaca` untuk pihak yang terlibat.
+       Tandai lewat `POST /consultations/{id}/dibaca` (hanya orang tua pemilik atau dokter yang
+       dipilih; selain itu `404`). Mengirim pesan juga menandai utas dibaca oleh pengirimnya.
+       Untuk badge orang tua juga ada `POST /facility-links/{id}/dibaca` dan
+       `POST /home-visits/{id}/dibaca` (field `dilihat_orang_tua_at`; home service punya
+       `status_diubah_at` yang diisi saat dokter mengubah status).
+    3. **`GET /ringkasan-saya`**: angka badge notifikasi dan dashboard sesuai peran yang login
+       (orang tua, dokter, petugas, admin). Tidak di-cache di gateway.
+    4. Spesialisasi dokter tetap wajib, teks bebas (tidak ada daftar tetap), minimal **3 huruf**
+       (angka dan tanda baca tidak dihitung).
+
+    **Perubahan kontrak 1.4.2:**
+    1. Aturan hari H: `POST /measurements` oleh orang tua dengan `appointment` jadwal wajib hanya
+       diterima kalau tanggal hari ini (WIB) dan tanggal `measured_at` (WIB) sama dengan tanggal
+       `scheduled_at` jadwal itu (WIB). Di luar itu `400` "Ukur sendiri untuk jadwal wajib hanya bisa
+       dilakukan pada hari pemeriksaan." Pencatatan tanpa `appointment` tetap boleh kapan saja.
+       `/next-checkup` hanya menawarkan aksi `ukur_mandiri` pada hari H.
+    2. Profil dokter: `tempat_praktik`, `biaya_konsultasi` (0 = biaya belum dicantumkan), dan
+       `jadwal_konsultasi` (jam dokter biasanya membalas, per hari dalam WIB). Jam konsultasi disimpan
+       di `/service-hours` dengan `keperluan: konsultasi` (struktur yang sama dengan jadwal praktik).
+       `GET /doctors` dan endpoint baru `GET /doctors/{id}` menampilkan field itu serta
+       `tersedia_sekarang` dan `tersedia_berikutnya`. Konsultasi ke dokter yang sedang tidak tersedia
+       tetap diterima. Dokter contoh kedua: `dokter.kedua@jejaktumbuh.id`.
+
+    **Perubahan kontrak 1.4.1:**
+    1. Pencatatan bebas: orang tua tetap bisa `POST /measurements` kapan saja tanpa `appointment`;
+       `sumber` sekarang `mandiri` (sebelumnya `catatan_orang_tua`, yang kini hanya ada di data lama).
+       `appointment` opsional; kalau diisi harus jadwal wajib anak itu dan menandai jadwal terpenuhi.
+    2. Field baru pengukuran: `posisi_ukur` (`berbaring`/`berdiri`, opsional), serta
+       `koreksi_posisi_cm` dan `tinggi_terkoreksi_cm` (diisi server). Koreksi 0,7 cm sesuai
+       Permenkes RI No. 2 Tahun 2020 dipakai untuk z-score TB/U dan IMT; `height_cm` tetap nilai asli.
+
+    **Perubahan kontrak 1.4.0 (perlu diketahui aplikasi):**
+    1. Daftar akun (`POST /auth/records`) memilih `role`: `orang_tua` (langsung `aktif`), `dokter`
+       (wajib profil dokter), atau `petugas` (wajib `facility_id`). Dokter dan petugas berstatus
+       `menunggu_verifikasi` sampai admin memverifikasi. Akun yang belum aktif bisa login dan membaca
+       profilnya, tetapi semua aksi peran dibalas `403` "Akunmu masih menunggu verifikasi admin."
+       atau alasan penolakan. Field baru akun: `status_akun`, `alasan_penolakan`, profil dokter.
+    2. **`facility_id` di `POST`/`PATCH /children` sekarang DITOLAK (403).** Hubungkan anak ke faskes
+       lewat `POST /facility-links`; `children.facility_id` terisi setelah petugas faskes menerima.
+    3. Layanan fasilitas punya jam terstruktur (`/service-hours`) dan slot (`/service-slots`).
+       `POST /appointments` **wajib** `service` dan `scheduled_at` tepat di slot tersedia. Jadwal
+       punya `jenis` (`wajib`/`tambahan`); jadwal wajib dibuat otomatis tiap bulan.
+    4. Home service: orang tua **wajib** memilih dokter (`assigned_doctor`) dan slot dari
+       `GET /doctors/{id}/slots`. Biaya diambil dari profil dokter; dokter tidak lagi mengirim `fee`.
+    5. Konsultasi: orang tua **wajib** memilih dokter (`doctor`). Tidak ada lagi konsultasi terbuka
+       yang bisa diambil dokter mana pun; respons 409 dihapus.
+    6. Pengukuran punya `sumber` (`faskes`, `mandiri`, `catatan_orang_tua`) dan `appointment`.
+       Ukur mandiri untuk jadwal wajib = `POST /measurements` dengan `appointment` jadwal wajib.
+    7. Endpoint baru: `/facility-links`, `/service-hours`, `/service-slots`, `/doctors`,
+       `/doctors/{id}/slots`, `/next-checkup`, `/panduan-ukur`.
+    8. Biaya `0` (`fee`, `biaya_home_service`) berarti **biaya belum dicantumkan**, bukan gratis
+       (respons memuat `fee_keterangan` / `biaya_keterangan`).
+    9. Semua jam layanan ditulis dalam WIB (UTC+7); waktu (`scheduled_at`, `mulai`) dalam UTC.
+
+    **Aktor:** admin, orang tua, petugas fasilitas kesehatan, dan dokter. Mulai 1.5.0 **admin adalah
+    role** di akun (`role: admin`) dengan cakupan terbatas: memverifikasi akun dokter dan petugas
+    (`/admin/...`) dan membaca angka ringkasan. Akun admin hanya dibuat superuser PocketBase lewat
+    dashboard (tidak dibuka di gateway). Role yang dipilih saat daftar: `orang_tua`, `petugas`
+    (terhubung ke satu fasilitas lewat `facility_id`), atau `dokter` (mandiri, dengan profil publik).
+
+    **Matriks akses** (ringkas; lengkapnya di README). Semua aksi peran mensyaratkan `status_akun = aktif`.
+
+    | Aktor | Boleh | Tidak boleh |
+    |---|---|---|
+    | Tamu | baca artikel, fasilitas, layanan fasilitas, jam layanan, slot, daftar dokter, panduan ukur; daftar; login | selain itu (401) |
+    | Orang tua | profil sendiri kecuali `role`/`facility_id`/`status_akun`; CRUD anak (tanpa `facility_id`), pengukuran (kecuali sumber faskes), riwayat jajan; ajukan, batalkan, lepas hubungan faskes; jadwal tambahan: buat, pindah, batalkan; jadwal wajib: konfirmasi hadir, pindah, ukur mandiri; home service dan konsultasi dengan dokter pilihan | data orang lain (404); membatalkan jadwal wajib (403) |
+    | Petugas | profil sendiri; pengajuan faskes di fasilitasnya: terima, tolak (wajib alasan); data dasar anak yang terhubung atau berjadwal di fasilitasnya; jadwal di fasilitasnya (wajib: buat, pindah, batalkan); pengukuran faskes lewat jadwal; membaca pengukuran yang terhubung ke jadwal di fasilitasnya; CRUD layanan dan jam layanan fasilitasnya | riwayat jajan, home service, konsultasi, fasilitas lain (404); mengubah data anak (403) |
+    | Dokter | profil sendiri termasuk profil dokter dan jadwal praktik; pesanan home service yang memilih dirinya (alamat lengkap setelah menerima): terima, tolak, selesaikan; konsultasi yang memilih dirinya: balas, tutup; baca anak, pengukuran, riwayat jajan anak dari pesanan yang ia terima atau konsultasinya | pesanan atau konsultasi dokter lain, anak yang tidak terkait (404); mengubah data anak atau pembayaran (403) |
+    | Admin (`role: admin`) | profil sendiri kecuali field terkunci; daftar akun dokter dan petugas per `status_akun`; ubah `status_akun` dokter/petugas ke `aktif` atau `ditolak` (wajib alasan); `GET /admin/ringkasan`, `GET /ringkasan-saya`; memantau aktivitas tanpa data kesehatan (`/admin/pantau/*`, `/admin/faskes`; nama anak disamarkan) | mengubah apa pun di luar verifikasi akun (403); record mentah anak, pengukuran, konsultasi, pesan, pesanan, jadwal (daftar kosong atau 404); data kesehatan, isi konsultasi, keluhan, alamat lengkap (tidak pernah dikirim, UU 27/2022) |
+    | Semua peran | `GET /ringkasan-saya` (angka sesuai peran); orang tua dan dokter menandai konsultasinya dibaca | menandai data pihak lain (404); `/admin/...` selain admin (403) |
+
+    **Riwayat jajan:** hasil penilaian CekJajan (Kelompok MandaBita) bisa disimpan per anak
+    (`/snack-logs`) dan diringkas per rentang tanggal (`/snack-summary`). Batas anjuran memakai
+    AKG Permenkes 28/2019 (natrium, lemak) dan pedoman WHO 2015 tentang gula; ringkasan adalah
+    perkiraan dari jajanan yang dicatat, bukan seluruh asupan anak.
+
     **Cara login:** panggil `POST /auth/auth-with-password`, salin nilai `token`, lalu klik tombol
-    **Authorize** dan tempel token tersebut. Akun demo: `demo@jejaktumbuh.id` / `demo12345`.
+    **Authorize** dan tempel token tersebut. Akun demo (data contoh, bukan orang sungguhan):
+
+    | Email | Kata sandi | Peran |
+    |---|---|---|
+    | demo@jejaktumbuh.id | demo12345 | orang_tua (punya 2 anak contoh) |
+    | petugas.dago@jejaktumbuh.id | petugas12345 | petugas UPTD Puskesmas Dago (`fspkmdago000001`) |
+    | dokter@jejaktumbuh.id | dokter12345 | dokter (profil dan jadwal praktik data contoh) |
+    | dokter.kedua@jejaktumbuh.id | dokter12345 | dokter contoh kedua, hanya konsultasi (data contoh) |
+    | admin.demo@jejaktumbuh.id | admin12345 | admin (data contoh): verifikasi akun dokter dan petugas, angka ringkasan |
+
+    **Hak akses:** data milik akun lain dibalas `404`. Peran yang tidak sesuai, field yang tidak
+    boleh diubah, atau perpindahan status yang tidak diizinkan dibalas `403` dengan pesan berbahasa
+    Indonesia. Endpoint tanpa header Authorization dibalas `401` oleh gateway (kecuali login,
+    daftar, serta membaca artikel, fasilitas, layanan fasilitas, jam layanan, slot, daftar dokter,
+    dan panduan ukur).
 
     **Format daftar:** semua endpoint daftar (`GET` tanpa id) dibungkus format PocketBase
     `{ page, perPage, totalItems, totalPages, items }`.
@@ -28,6 +159,13 @@ info:
     **Pesan error:** pesan dari validasi JejakTumbuh berbahasa Indonesia. Pesan bawaan
     PocketBase (misalnya login gagal atau data tidak ditemukan) berbahasa Inggris.
 
+    **API key kelompok mitra (opsional):** endpoint publik (`/health`, artikel, fasilitas, layanan
+    fasilitas) bisa dipanggil tanpa key, dengan batas per IP. Kelompok lain yang meminta key ke tim
+    JejakTumbuh mengirim header `X-API-Key`: request dengan key valid mendapat batas sendiri per key
+    (20 request/detik, antrean 40) dan nama kelompoknya dicatat di log gateway. Key yang tidak
+    terdaftar atau sudah dicabut dibalas `401` (lihat respons `KunciTidakValid`). Di Swagger, klik
+    **Authorize** lalu isi `apiKeyMitra`. Aplikasi JejakTumbuh sendiri tidak memakai key.
+
     **CORS:** semua origin diizinkan (`Access-Control-Allow-Origin: *`).
 
     **Pembatas request:** setiap IP dibatasi rata-rata 10 request/detik. Kelebihan sampai
@@ -38,7 +176,9 @@ info:
     url: https://github.com/tiarakumawar/jejaktumbuh-backend
 servers:
   - url: https://jejaktumbuh.stei.fun/api
-    description: Server publik (STB + Cloudflare Tunnel)
+    description: Production (STB + Cloudflare Tunnel)
+  - url: https://staging-jejaktumbuh.stei.fun/api
+    description: Staging (salinan production untuk uji sebelum deploy)
 tags:
   - name: Umum
   - name: Artikel
@@ -51,13 +191,37 @@ tags:
     description: growth-service, wajib login, hanya data milik akun sendiri
   - name: Pengukuran
     description: growth-service, wajib login, status gizi dihitung otomatis oleh server
+  - name: Penghubungan Faskes
+    description: growth-service, wajib login. Orang tua mengajukan, petugas faskes menerima atau menolak
+  - name: Layanan Fasilitas
+    description: growth-service. Layanan, jam layanan, dan slot; boleh dibaca tanpa login
+  - name: Dokter
+    description: growth-service. Daftar dokter aktif (profil publik) dan slot home service; tanpa login
+  - name: Jadwal Pemeriksaan
+    description: growth-service, wajib login. Jadwal wajib (sistem/petugas) dan tambahan (orang tua)
+  - name: Panduan Ukur
+    description: growth-service, publik. Panduan menimbang dan mengukur dengan sumber resmi
+  - name: Home Service
+    description: growth-service, wajib login. Orang tua memilih dokter dan slot, pembayaran simulasi
+  - name: Riwayat Jajan
+    description: Riwayat jajan anak dari hasil CekJajan (Kelompok MandaBita) dan ringkasannya
+  - name: Konsultasi
+    description: growth-service, wajib login. Konsultasi asinkron orang tua dengan dokter
+  - name: Ringkasan
+    description: growth-service, wajib login. Angka badge notifikasi dan dashboard, dan penanda sudah dibaca
+  - name: Admin
+    description: growth-service, hanya role admin. Verifikasi akun dokter dan petugas, angka ringkasan
+  - name: Pemantauan Admin
+    description: growth-service, hanya role admin, hanya baca. Aktivitas tanpa data kesehatan (UU 27/2022); nama anak disamarkan
 
 paths:
   /health:
     get:
+      security: [{}, { apiKeyMitra: [] }]
       tags: [Umum]
       summary: Cek status gateway
       responses:
+        '401': { $ref: '#/components/responses/KunciTidakValid' }
         '200':
           description: Gateway berjalan
           content:
@@ -70,6 +234,7 @@ paths:
 
   /articles:
     get:
+      security: [{}, { apiKeyMitra: [] }]
       tags: [Artikel]
       summary: Daftar artikel
       parameters:
@@ -87,6 +252,7 @@ paths:
             gizi: { summary: Kategori gizi, value: "category='gizi'" }
             kata: { summary: Judul mengandung kata "stunting", value: "title~'stunting'" }
       responses:
+        '401': { $ref: '#/components/responses/KunciTidakValid' }
         '200':
           description: Daftar artikel
           content:
@@ -107,10 +273,12 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
   /articles/{id}:
     get:
+      security: [{}, { apiKeyMitra: [] }]
       tags: [Artikel]
       summary: Detail artikel
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses:
+        '401': { $ref: '#/components/responses/KunciTidakValid' }
         '200':
           description: Detail artikel
           content:
@@ -120,6 +288,7 @@ paths:
 
   /facilities:
     get:
+      security: [{}, { apiKeyMitra: [] }]
       tags: [Fasilitas]
       summary: Daftar fasilitas kesehatan anak
       parameters:
@@ -139,6 +308,7 @@ paths:
             kota: { summary: Semua fasilitas di Bandung, value: "city='Bandung'" }
             gabungan: { summary: Rumah sakit di Bandung, value: "city='Bandung' && type='rumah_sakit'" }
       responses:
+        '401': { $ref: '#/components/responses/KunciTidakValid' }
         '200':
           description: Daftar fasilitas
           content:
@@ -159,10 +329,12 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
   /facilities/{id}:
     get:
+      security: [{}, { apiKeyMitra: [] }]
       tags: [Fasilitas]
       summary: Detail fasilitas
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses:
+        '401': { $ref: '#/components/responses/KunciTidakValid' }
         '200':
           description: Detail fasilitas
           content:
@@ -173,7 +345,17 @@ paths:
   /auth/records:
     post:
       tags: [Akun]
-      summary: Daftar akun orang tua
+      summary: Daftar akun (orang tua, dokter, atau petugas)
+      description: |
+        Pilih `role`. Tanpa `role` dianggap `orang_tua`. `status_akun` dan `alasan_penolakan` kiriman
+        pengguna selalu diabaikan.
+        - `orang_tua`: langsung `aktif`.
+        - `petugas`: wajib `facility_id` yang ada di `GET /facilities`; status `menunggu_verifikasi`.
+        - `dokter`: wajib `spesialisasi` (teks bebas, minimal 3 huruf); kalau `terima_home_service`
+          true, wajib `area_layanan` dan `biaya_home_service` > 0. Status `menunggu_verifikasi`.
+        - `admin`: **ditolak** (`400`). Akun admin hanya dibuat superuser lewat dashboard.
+        Akun yang belum aktif bisa login dan membaca profilnya, tetapi aksi peran dibalas 403 sampai
+        admin memverifikasi (`PATCH /admin/akun/{id}`).
       requestBody:
         required: true
         content:
@@ -186,6 +368,20 @@ paths:
                 email: { type: string, format: email, example: budi@contoh.id }
                 password: { type: string, minLength: 8, example: rahasia123 }
                 passwordConfirm: { type: string, example: rahasia123 }
+                role: { type: string, enum: [orang_tua, dokter, petugas], default: orang_tua }
+                facility_id: { type: string, description: Wajib untuk petugas, example: fspkmdago000001 }
+                spesialisasi: { type: string, maxLength: 100, description: Wajib untuk dokter }
+                keterangan: { type: string, maxLength: 500 }
+                area_layanan: { type: string, maxLength: 200, description: 'Kecamatan atau kota; wajib kalau terima_home_service' }
+                biaya_home_service: { type: integer, minimum: 0, description: 'Rupiah; wajib > 0 kalau terima_home_service' }
+                terima_konsultasi: { type: boolean }
+                terima_home_service: { type: boolean }
+                tempat_praktik: { type: string, maxLength: 200, description: 'Nama faskes, klinik, atau praktik mandiri' }
+                biaya_konsultasi: { type: integer, minimum: 0, description: 'Rupiah; 0 = biaya belum dicantumkan (bukan gratis)' }
+            examples:
+              orangTua: { summary: Orang tua, value: { name: Budi Santoso, email: budi@contoh.id, password: rahasia123, passwordConfirm: rahasia123, role: orang_tua } }
+              petugas: { summary: Petugas puskesmas, value: { name: Sari, email: sari@contoh.id, password: rahasia123, passwordConfirm: rahasia123, role: petugas, facility_id: fspkmdago000001 } }
+              dokter: { summary: Dokter, value: { name: dr. Andi, email: andi@contoh.id, password: rahasia123, passwordConfirm: rahasia123, role: dokter, spesialisasi: Dokter umum, area_layanan: 'Coblong, Kota Bandung', biaya_home_service: 150000, terima_konsultasi: true, terima_home_service: true } }
       responses:
         '200':
           description: Akun dibuat
@@ -193,15 +389,17 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
         '400':
-          description: Data tidak valid, misalnya email sudah terdaftar
+          description: Data tidak valid, misalnya email sudah terdaftar, petugas tanpa fasilitas, atau dokter tanpa profil
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
-              example:
-                status: 400
-                message: Failed to create record.
-                data:
-                  email: { code: validation_not_unique, message: Value must be unique. }
+              examples:
+                email:
+                  summary: Email sudah terdaftar
+                  value: { status: 400, message: Failed to create record., data: { email: { code: validation_not_unique, message: Value must be unique. } } }
+                petugas: { summary: Petugas tanpa fasilitas, value: { status: 400, message: Akun petugas wajib memilih fasilitas tempat bertugas (facility_id)., data: {} } }
+                dokter: { summary: Dokter tanpa spesialisasi, value: { status: 400, message: 'Isi spesialisasi dokter (minimal 3 huruf), misalnya Dokter umum atau Dokter spesialis anak.', data: {} } }
+                admin: { summary: Daftar sebagai admin, value: { status: 400, message: 'Akun admin tidak bisa dibuat lewat pendaftaran. Akun admin hanya dibuat pengelola JejakTumbuh. Silakan daftar sebagai orang tua, dokter, atau petugas.', data: {} } }
   /auth/auth-with-password:
     post:
       tags: [Akun]
@@ -240,12 +438,70 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AuthResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/records/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    patch:
+      tags: [Akun]
+      summary: Edit profil sendiri dan ganti kata sandi
+      description: |
+        `id` adalah `record.id` dari hasil login. Boleh mengubah `name`, `phone`, dan `address`.
+        Akun dokter juga boleh mengubah profil dokternya (`spesialisasi`, `keterangan`, `area_layanan`,
+        `biaya_home_service`, `terima_konsultasi`, `terima_home_service`, `tempat_praktik`,
+        `biaya_konsultasi`); akun lain 403. Jadwal konsultasi diubah lewat `/service-hours`
+        (`keperluan: konsultasi`).
+        Ganti kata sandi dengan mengirim `oldPassword`, `password`, dan `passwordConfirm`; setelah itu
+        token lama tidak berlaku dan aplikasi perlu login ulang.
+        `role`, `facility_id`, `status_akun`, dan `alasan_penolakan` hanya bisa diubah admin (403).
+        Profil akun lain dibalas 404.
+        Tanpa token, gateway membalas 401.
+        Ganti email tidak disediakan (butuh server email).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                phone: { type: string, description: 'Angka, spasi, +, -, dan tanda kurung' }
+                address: { type: string }
+                tempat_praktik: { type: string, description: Hanya dokter }
+                biaya_konsultasi: { type: integer, minimum: 0, description: 'Hanya dokter; 0 = biaya belum dicantumkan' }
+                oldPassword: { type: string }
+                password: { type: string, minLength: 8 }
+                passwordConfirm: { type: string }
+            examples:
+              profil: { summary: Ubah profil, value: { name: Budi Santoso, phone: 0812-3456-789, address: 'Jl. Contoh 1, Bandung' } }
+              dokter: { summary: Dokter mengubah tempat praktik dan biaya konsultasi, value: { tempat_praktik: 'Klinik Contoh, Kota Bandung', biaya_konsultasi: 75000 } }
+              sandi: { summary: Ganti kata sandi, value: { oldPassword: rahasia123, password: baru12345, passwordConfirm: baru12345 } }
+      responses:
+        '200':
+          description: Profil diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { description: 'Data tidak valid, misalnya oldPassword salah atau telepon berisi huruf' }
+        '403':
+          description: Mencoba mengubah role, facility_id, status_akun, atau profil dokter dari akun bukan dokter
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 403, message: Field role hanya bisa diubah admin., data: {} }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /children:
     get:
       tags: [Anak]
-      summary: Daftar profil anak milik akun yang login
-      description: Tanpa header Authorization, gateway membalas 401. Dengan token, hanya anak milik akun itu yang tampil.
+      summary: Daftar profil anak yang boleh dilihat akun yang login
+      description: |
+        Tanpa header Authorization, gateway membalas 401.
+        - **Orang tua**: anak miliknya.
+        - **Petugas**: anak yang terhubung (pengajuan diterima) ke fasilitasnya atau punya jadwal
+          pemeriksaan di fasilitasnya, hanya data dasar: `name`, `sex`, `usia_bulan`, dan
+          `pengukuran_terakhir` (field lain disembunyikan). Pengajuan yang masih menunggu dilihat
+          lewat `GET /facility-links`.
+        - **Dokter**: anak yang terkait pesanan home service yang ia terima atau konsultasi dengannya.
+        Mengubah dan menghapus hanya untuk orang tua pemilik; petugas dan dokter mendapat 403.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/page'
@@ -276,7 +532,9 @@ paths:
       summary: Tambah profil anak
       description: |
         Pemilik (`parent`) diisi otomatis dari token. Tanggal lahir tidak boleh di masa depan dan
-        usia anak hari ini harus 0 sampai 228 bulan.
+        usia anak hari ini harus 0 sampai 228 bulan. Hanya akun orang_tua (petugas dan dokter 403).
+        **Mulai 1.4.0, `facility_id` dan `facility_name` tidak bisa dikirim (403).** Hubungkan anak ke
+        faskes lewat `POST /facility-links`; `facility_id` terisi setelah petugas faskes menerima.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -308,6 +566,12 @@ paths:
                 tanpaToken:
                   summary: Tanpa token
                   value: { status: 400, message: Failed to create record., data: {} }
+        '403':
+          description: Bukan orang tua, atau mengirim facility_id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 403, message: 'Fasilitas anak (facility_id) tidak bisa diisi langsung. Ajukan penghubungan ke fasilitas lewat /api/facility-links; facility_id terisi setelah petugas fasilitas menerima.', data: {} }
   /children/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:
@@ -325,7 +589,11 @@ paths:
     patch:
       tags: [Anak]
       summary: Ubah profil anak
-      description: Bila `birth_date` diubah, aturan usia 0-228 bulan diperiksa ulang.
+      description: |
+        Bila `birth_date` diubah, aturan usia 0-228 bulan diperiksa ulang.
+        **`facility_id` tidak bisa diubah di sini (403)**; pakai `/facility-links` untuk mengajukan,
+        dan `PATCH /facility-links/{id}` dengan `status: dilepas` untuk melepas hubungan.
+        Mengirim ulang nilai `facility_id` yang sama dengan sebelumnya tetap boleh.
       security: [{ bearerAuth: [] }]
       requestBody:
         content:
@@ -344,6 +612,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Child' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Dilarang' }
         '404': { $ref: '#/components/responses/NotFound' }
     delete:
       tags: [Anak]
@@ -358,6 +627,10 @@ paths:
     get:
       tags: [Pengukuran]
       summary: Riwayat pengukuran
+      description: |
+        Orang tua melihat pengukuran anaknya. Dokter bisa membaca pengukuran dan status gizi anak yang
+        terkait pesanan atau konsultasinya (hanya baca). Petugas membaca pengukuran yang terhubung ke
+        jadwal di fasilitasnya (`appointment`), termasuk hasil ukur mandiri.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: '#/components/parameters/page'
@@ -376,6 +649,7 @@ paths:
             balita: { summary: Hanya kelompok balita, value: "kelompok_usia='balita'" }
             remaja: { summary: Hanya kelompok anak dan remaja, value: "kelompok_usia='anak_remaja'" }
             periksa: { summary: Yang disarankan periksa, value: 'perlu_periksa=true' }
+            mandiri: { summary: Hasil ukur mandiri, value: "sumber='mandiri'" }
       responses:
         '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
@@ -399,6 +673,23 @@ paths:
         pengukuran 0 sampai 228 bulan. Bila `measured_at` kosong, dipakai waktu sekarang.
         Field hasil (`age_months`, `kelompok_usia`, z-score, status, `imt`, `perlu_periksa`)
         diisi server, nilai yang dikirim klien diabaikan.
+
+        `sumber` diisi server:
+        - orang tua tanpa `appointment` (pencatatan bebas, kapan saja): `mandiri`;
+        - orang tua dengan `appointment` (opsional): harus jadwal **wajib** anak itu (status
+          menunggu/dikonfirmasi); `mandiri`, lalu jadwal menjadi `selesai_mandiri` (terpenuhi).
+          **Aturan hari H:** hanya diterima kalau tanggal hari ini (WIB) dan tanggal `measured_at`
+          (WIB) sama dengan tanggal `scheduled_at` jadwal itu (WIB); di luar itu 400. Mengubah
+          `measured_at` hasil ukur ini ke tanggal lain juga ditolak 400;
+        - petugas dengan `appointment` berstatus dikonfirmasi di fasilitasnya: `faskes`, lalu jadwal
+          menjadi `selesai`. Petugas tanpa `appointment` ditolak 400.
+        Satu jadwal hanya punya satu pengukuran. Dokter ditolak 403.
+
+        **Posisi ukur** (`posisi_ukur`, opsional): `berbaring` (panjang badan) atau `berdiri` (tinggi
+        badan). Sesuai Permenkes RI No. 2 Tahun 2020 (Lampiran BAB II), anak di bawah 24 bulan yang
+        diukur berdiri dikoreksi +0,7 cm, anak 24 bulan ke atas yang diukur berbaring dikoreksi
+        -0,7 cm. `height_cm` tetap nilai asli; nilai terkoreksi ada di `tinggi_terkoreksi_cm` dan dipakai
+        untuk z-score TB/U dan IMT. Kosong = dianggap posisi baku untuk usianya (tanpa koreksi).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -408,6 +699,8 @@ paths:
             examples:
               balita: { summary: Balita 23 bulan, value: { child: t7dc90rjr6f0u5c, measured_at: '2026-11-01 00:00:00.000Z', weight_kg: 9.2, height_cm: 80.5 } }
               sekolah: { summary: Anak 8 tahun, value: { child: ID_ANAK, measured_at: '2026-12-01 00:00:00.000Z', weight_kg: 23.6, height_cm: 126 } }
+              ukurMandiri: { summary: Ukur mandiri untuk jadwal wajib, value: { child: ID_ANAK, appointment: ID_JADWAL_WAJIB, measured_at: '2026-12-12 00:00:00.000Z', weight_kg: 11.2, height_cm: 85.5, posisi_ukur: berbaring } }
+              berdiriDiBawah2Tahun: { summary: Anak 23 bulan diukur berdiri (dikoreksi +0,7 cm), value: { child: ID_ANAK, weight_kg: 11.2, height_cm: 85, posisi_ukur: berdiri } }
       responses:
         '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
@@ -467,6 +760,11 @@ paths:
                   value: { status: 400, message: 'Usia anak saat pengukuran harus 0 sampai 228 bulan (di bawah 19 tahun), sedangkan usia anak pada tanggal pengukuran ini 240 bulan.', data: {} }
                 tanggal: { summary: Tanggal di masa depan, value: { status: 400, message: Tanggal pengukuran tidak boleh di masa depan., data: {} } }
                 anak: { summary: Anak tidak ditemukan, value: { status: 400, message: Data anak tidak ditemukan., data: {} } }
+                hariH: { summary: Ukur sendiri di luar hari pemeriksaan, value: { status: 400, message: Ukur sendiri untuk jadwal wajib hanya bisa dilakukan pada hari pemeriksaan., data: {} } }
+                bukanWajib: { summary: Ukur mandiri untuk jadwal tambahan, value: { status: 400, message: Ukur mandiri hanya untuk jadwal pemeriksaan wajib., data: {} } }
+                sudahAda: { summary: Jadwal sudah punya pengukuran, value: { status: 400, message: Jadwal ini sudah punya hasil pengukuran., data: {} } }
+                posisi: { summary: Posisi tidak valid, value: { status: 400, message: Posisi ukur (posisi_ukur) harus berbaring atau berdiri., data: {} } }
+        '403': { $ref: '#/components/responses/Dilarang' }
   /measurements/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:
@@ -484,6 +782,7 @@ paths:
     patch:
       tags: [Pengukuran]
       summary: Ubah pengukuran (status gizi dihitung ulang)
+      description: Hanya orang tua pemilik. Pengukuran `faskes` tidak bisa diubah orang tua; `sumber` dan `appointment` tidak bisa diganti (403).
       security: [{ bearerAuth: [] }]
       requestBody:
         content:
@@ -494,6 +793,7 @@ paths:
                 measured_at: { type: string }
                 weight_kg: { type: number }
                 height_cm: { type: number }
+                posisi_ukur: { type: string, enum: [berbaring, berdiri] }
       responses:
         '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '200':
@@ -506,18 +806,1627 @@ paths:
     delete:
       tags: [Pengukuran]
       summary: Hapus pengukuran
+      description: Hanya orang tua pemilik, bukan pengukuran `faskes` (403). Menghapus hasil ukur mandiri mengembalikan jadwal wajibnya ke `dikonfirmasi`.
       security: [{ bearerAuth: [] }]
       responses:
         '401': { $ref: '#/components/responses/LoginDiperlukan' }
         '204': { description: 'Terhapus, tanpa isi' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /facility-services:
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Layanan Fasilitas]
+      summary: Daftar layanan fasilitas (tanpa login)
+      description: |
+        Layanan yang ditambahkan petugas fasilitas. Boleh dibaca tanpa login dan tidak di-cache gateway.
+        Pakai filter `facility_id` untuk melihat layanan satu fasilitas (ID dari `GET /facilities`).
+        `layanan_rutin` = true menandai layanan untuk jadwal pemeriksaan wajib bulanan. `fee` 0 berarti
+        biaya belum dicantumkan (`fee_keterangan`). Jam dan slot: `/service-hours` dan `/service-slots`.
+        Data contoh: UPTD Puskesmas Dago punya layanan rutin `lydagorutin0001`.
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPage'
+        - $ref: '#/components/parameters/sort'
+        - name: filter
+          in: query
+          schema: { type: string }
+          examples:
+            semua: { summary: Tanpa filter, value: '' }
+            dago: { summary: Layanan UPTD Puskesmas Dago, value: "facility_id='fspkmdago000001'" }
+      responses:
+        '401': { $ref: '#/components/responses/KunciTidakValid' }
+        '200':
+          description: Daftar layanan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/FacilityService' } }
+    post:
+      tags: [Layanan Fasilitas]
+      summary: Tambah layanan (khusus petugas, untuk fasilitasnya sendiri)
+      description: |
+        `facility_id` diisi otomatis dari akun petugas. Mengirim `facility_id` fasilitas lain ditolak 403.
+        Orang tua dan dokter juga ditolak 403.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FacilityServiceInput' }
+            example: { name: Imunisasi dasar, schedule: 'Selasa 08.00-11.00', fee: 0 }
+      responses:
+        '200':
+          description: Layanan dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FacilityService' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403':
+          description: Bukan petugas, atau fasilitas lain
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                bukanPetugas: { summary: Akun orang tua atau dokter, value: { status: 403, message: Hanya akun petugas yang bisa menambah layanan fasilitas., data: {} } }
+                fasilitasLain: { summary: facility_id fasilitas lain, value: { status: 403, message: Petugas hanya bisa menambah layanan untuk fasilitasnya sendiri., data: {} } }
+  /facility-services/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Layanan Fasilitas]
+      summary: Detail layanan (tanpa login)
+      responses:
+        '401': { $ref: '#/components/responses/KunciTidakValid' }
+        '200':
+          description: Detail layanan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FacilityService' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Layanan Fasilitas]
+      summary: Ubah layanan (petugas fasilitas itu)
+      description: Hanya `name`, `schedule`, `fee`, dan `layanan_rutin` yang boleh diubah. Petugas fasilitas lain mendapat 404.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FacilityServiceInput' }
+            example: { fee: 15000 }
+      responses:
+        '200':
+          description: Layanan diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FacilityService' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Layanan Fasilitas]
+      summary: Hapus layanan (petugas fasilitas itu)
+      description: Jadwal pemeriksaan yang memakai layanan ini tetap ada; `service` menjadi kosong, `service_name` tetap tersimpan. Jam layanannya ikut terhapus.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: 'Terhapus, tanpa isi' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /appointments:
+    get:
+      tags: [Jadwal Pemeriksaan]
+      summary: Daftar jadwal pemeriksaan
+      description: |
+        Orang tua melihat jadwal anaknya sendiri. Petugas aktif melihat semua jadwal di fasilitasnya.
+        Dokter dan akun lain mendapat daftar kosong.
+        `jenis`: `wajib` (dibuat sistem tiap bulan atau petugas) atau `tambahan` (dibuat orang tua).
+        Untuk jadwal wajib berikutnya beserta pilihan aksinya, pakai `GET /next-checkup`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPage'
+        - $ref: '#/components/parameters/sort'
+        - name: filter
+          in: query
+          schema: { type: string }
+          examples:
+            semua: { summary: Tanpa filter, value: '' }
+            menunggu: { summary: Menunggu konfirmasi, value: "status='menunggu'" }
+            wajib: { summary: Jadwal wajib, value: "jenis='wajib'" }
+      responses:
+        '200':
+          description: Daftar jadwal
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Appointment' } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+    post:
+      tags: [Jadwal Pemeriksaan]
+      summary: Buat jadwal pemeriksaan (orang tua tambahan, petugas wajib)
+      description: |
+        `service` **wajib** dan harus milik fasilitas yang dipilih. `scheduled_at` harus tepat di awal
+        slot tersedia (`GET /service-slots`): sesuai jam layanan, belum lewat, kuota belum penuh.
+        - **Orang tua**: jadwal `tambahan` untuk anak sendiri; `facility_id` dicek ke
+          recommendation-service; status awal `menunggu`.
+        - **Petugas**: jadwal `wajib` untuk anak yang terhubung ke fasilitasnya (`facility_id` diambil
+          dari akun); status `dikonfirmasi`, `konfirmasi_orang_tua: belum`; satu jadwal wajib per anak
+          per bulan per fasilitas.
+        Kalau dua pemesanan masuk bersamaan dan melewati kuota, yang kalah dibalas 409.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppointmentInput' }
+            examples:
+              orangTua: { summary: Orang tua (tambahan), value: { child: ID_ANAK, facility_id: fspkmdago000001, service: lydagorutin0001, scheduled_at: '2026-12-15 00:30:00.000Z', notes: Kontrol berat badan } }
+              petugas: { summary: Petugas (wajib), value: { child: ID_ANAK, service: lydagorutin0001, scheduled_at: '2027-03-01 00:30:00.000Z' } }
+      responses:
+        '200':
+          description: Jadwal dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+              example: { id: ID_JADWAL, child: ID_ANAK, child_name: Raka, facility_id: fspkmdago000001, facility_name: UPTD Puskesmas Dago, facility_address: 'Jl. Ir. H. Juanda No.360, Dago, Kec. Coblong, Bandung', service: lydagorutin0001, service_name: Penimbangan dan pengukuran anak, scheduled_at: '2026-12-15 00:30:00.000Z', jenis: tambahan, dibuat_oleh: orang_tua, bulan_wajib: '', konfirmasi_orang_tua: '', status: menunggu, notes: Kontrol berat badan }
+        '400':
+          description: Data tidak valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                tanpaLayanan: { summary: Tanpa layanan, value: { status: 400, message: Pilih layanan (service) untuk jadwal pemeriksaan., data: {} } }
+                luarSlot: { summary: Bukan waktu slot, value: { status: 400, message: Waktu yang dipilih tidak sesuai slot jam layanan. Pilih dari daftar slot tersedia., data: {} } }
+                penuh: { summary: Slot penuh, value: { status: 400, message: Slot yang dipilih sudah penuh. Pilih slot lain., data: {} } }
+                lewat: { summary: Slot sudah lewat, value: { status: 400, message: Slot yang dipilih sudah lewat., data: {} } }
+                fasilitas: { summary: Fasilitas tidak ada, value: { status: 400, message: Fasilitas tidak ditemukan., data: {} } }
+                layanan: { summary: Layanan fasilitas lain, value: { status: 400, message: Layanan ini bukan milik fasilitas yang dipilih., data: {} } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '409':
+          description: Slot baru saja penuh karena pemesanan bersamaan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 409, message: Slot yang dipilih baru saja penuh. Pilih slot lain., data: {} }
+        '503': { $ref: '#/components/responses/FasilitasTidakBisaDicek' }
+  /appointments/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [Jadwal Pemeriksaan]
+      summary: Detail jadwal
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Detail jadwal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Jadwal Pemeriksaan]
+      summary: Ubah status, konfirmasi hadir, atau pindah jadwal
+      description: |
+        **Pindah jadwal** (`scheduled_at`): orang tua atau petugas, selama `menunggu`/`dikonfirmasi`,
+        ke slot tersedia layanan yang sama, tidak bersamaan dengan perubahan status.
+
+        Jadwal **tambahan**:
+        - **Petugas**: `menunggu` ke `dikonfirmasi` atau `ditolak`, `dikonfirmasi` ke `selesai` atau
+          `ditolak`. Menolak **wajib** mengisi alasan di `status_note`.
+        - **Orang tua**: `menunggu`/`dikonfirmasi` ke `dibatalkan`, atau pindah (jadwal yang sudah
+          dikonfirmasi kembali `menunggu`).
+
+        Jadwal **wajib**:
+        - **Orang tua**: TIDAK bisa membatalkan (403). Pilihannya: `konfirmasi_orang_tua: hadir`
+          (hanya saat `dikonfirmasi`, tidak bisa ditarik), pindah slot, atau ukur mandiri lewat
+          `POST /measurements` dengan `appointment` (hanya pada hari pemeriksaan, WIB).
+        - **Petugas**: `dikonfirmasi` ke `selesai` atau `dibatalkan` (`menunggu` ke `dikonfirmasi` atau
+          `dibatalkan`), atau pindah (konfirmasi hadir direset ke `belum`).
+
+        `handled_by` diisi otomatis. Field lain ditolak 403. Jadwal tidak bisa dihapus.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [dikonfirmasi, ditolak, selesai, dibatalkan] }
+                status_note: { type: string, description: Hanya petugas }
+                scheduled_at: { type: string, description: Waktu slot baru (pindah jadwal) }
+                konfirmasi_orang_tua: { type: string, enum: [hadir], description: Hanya orang tua, jadwal wajib }
+            examples:
+              konfirmasi: { summary: Petugas mengonfirmasi, value: { status: dikonfirmasi, status_note: Datang 15 menit lebih awal } }
+              batal: { summary: Orang tua membatalkan jadwal tambahan, value: { status: dibatalkan } }
+              hadir: { summary: Orang tua konfirmasi hadir (wajib), value: { konfirmasi_orang_tua: hadir } }
+              pindah: { summary: Pindah ke slot lain, value: { scheduled_at: '2026-12-14 01:00:00.000Z' } }
+              batalWajib: { summary: Petugas membatalkan jadwal wajib, value: { status: dibatalkan, status_note: Petugas berhalangan } }
+      responses:
+        '200':
+          description: Jadwal diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+        '400': { description: 'Waktu pindah tidak sesuai slot, sudah lewat, atau penuh' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403':
+          description: Perubahan tidak diizinkan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                batalWajib: { summary: Orang tua membatalkan jadwal wajib, value: { status: 403, message: 'Jadwal wajib tidak bisa dibatalkan orang tua. Pilihannya: konfirmasi hadir, pindah ke slot lain, atau ukur mandiri.', data: {} } }
+                belumAktif: { summary: Akun belum diverifikasi, value: { status: 403, message: Akunmu masih menunggu verifikasi admin., data: {} } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /home-visits:
+    get:
+      tags: [Home Service]
+      summary: Daftar pesanan home service
+      description: |
+        Orang tua melihat pesanannya sendiri. Dokter hanya melihat pesanan yang memilih dirinya
+        (`assigned_doctor`). Alamat lengkap (`address`) disembunyikan dari dokter sampai ia menerima
+        pesanan; sebelumnya hanya alamat kasar (`area`) yang terlihat untuk menilai jarak.
+        Petugas tidak bisa melihat home service (404).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPage'
+        - $ref: '#/components/parameters/sort'
+        - name: filter
+          in: query
+          schema: { type: string }
+          examples:
+            semua: { summary: Tanpa filter, value: '' }
+            antrean: { summary: Pesanan yang belum dijawab dokter, value: "status='menunggu'" }
+      responses:
+        '200':
+          description: Daftar pesanan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/HomeVisit' } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+    post:
+      tags: [Home Service]
+      summary: Pesan dokter ke rumah (orang tua, untuk anak sendiri)
+      description: |
+        Pilih dokter (`assigned_doctor`, dari `GET /doctors?home_service=1`) dan `scheduled_at` tepat
+        di slot tersedia dokter itu (`GET /doctors/{id}/slots`). `area` (alamat kasar) wajib diisi.
+        `address` boleh dikosongkan bila alamat profil akun sudah diisi. Biaya (`fee`) diambil dari
+        `biaya_home_service` dokter saat pesanan dibuat (nilai kiriman diabaikan). Status awal
+        `menunggu`, pembayaran `belum_bayar`. Slot yang direbut bersamaan dibalas 409.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HomeVisitInput' }
+            example: { child: ID_ANAK, assigned_doctor: ID_DOKTER, area: 'Coblong, Kota Bandung', address: 'Jl. Dago No. 10 RT 02/05, Bandung', scheduled_at: '2026-12-15 08:00:00.000Z', complaint: Demam 2 hari }
+      responses:
+        '200':
+          description: Pesanan dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HomeVisit' }
+              example: { id: ID_PESANAN, child: ID_ANAK, child_name: Raka, assigned_doctor: ID_DOKTER, doctor: '', doctor_name: dr. Demo JejakTumbuh, area: 'Coblong, Kota Bandung', address: 'Jl. Dago No. 10 RT 02/05, Bandung', scheduled_at: '2026-12-15 08:00:00.000Z', complaint: Demam 2 hari, status: menunggu, fee: 150000, payment_method: '', payment_status: belum_bayar, paid_at: '' }
+        '400':
+          description: Data tidak valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                tanpaArea: { summary: Alamat kasar kosong, value: { status: 400, message: 'Isi alamat kasar (area), misalnya kelurahan atau kecamatan dan kota, minimal 3 karakter.', data: {} } }
+                tanpaAlamat: { summary: Alamat lengkap kosong, value: { status: 400, message: Alamat kunjungan wajib diisi., data: {} } }
+                tanpaDokter: { summary: Dokter tidak dipilih, value: { status: 400, message: Pilih dokter (assigned_doctor) untuk home service., data: {} } }
+                dokterTidakMenerima: { summary: Dokter tidak menerima home service, value: { status: 400, message: Dokter yang dipilih tidak menerima home service., data: {} } }
+                luarSlot: { summary: Bukan waktu slot dokter, value: { status: 400, message: Waktu yang dipilih tidak sesuai slot jam layanan. Pilih dari daftar slot tersedia., data: {} } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '409': { description: Slot dokter baru saja penuh karena pemesanan bersamaan }
+  /home-visits/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [Home Service]
+      summary: Detail pesanan
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Detail pesanan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HomeVisit' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Home Service]
+      summary: Terima, tolak, selesaikan, batalkan, atau bayar (simulasi)
+      description: |
+        - **Dokter** yang dipilih (`assigned_doctor`): `menunggu` ke `diterima` atau `ditolak`, lalu
+          `diterima` ke `selesai`. Saat menerima, `doctor` diisi dirinya (alamat lengkap dan data anak
+          mulai terlihat). Yang menolak dicatat di `rejected_by` dan tidak mendapat akses ke data anak.
+          `fee` tidak bisa diubah siapa pun (diambil dari profil dokter). Dokter tidak bisa mengubah
+          status pembayaran.
+        - **Orang tua**: membatalkan hanya selama `menunggu` (sebelum diterima), atau membayar:
+          kirim `payment_method` dan `payment_status: lunas` setelah pesanan diterima. `paid_at` diisi
+          server. Pembayaran lunas tidak bisa diubah.
+        - **Pembayaran hanya simulasi**: tidak ada payment gateway, tidak ada nomor kartu atau rekening.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [diterima, ditolak, selesai, dibatalkan] }
+                status_note: { type: string, description: Hanya dokter }
+                payment_method: { type: string, enum: [transfer_bank, e_wallet, tunai], description: Hanya orang tua }
+                payment_status: { type: string, enum: [lunas], description: Hanya orang tua }
+            examples:
+              terima: { summary: Dokter menerima, value: { status: diterima } }
+              bayar: { summary: Orang tua membayar, value: { payment_method: e_wallet, payment_status: lunas } }
+              selesai: { summary: Dokter menandai selesai, value: { status: selesai, status_note: Anak diberi obat penurun panas } }
+      responses:
+        '200':
+          description: Pesanan diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HomeVisit' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403':
+          description: Perubahan tidak diizinkan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                ubahBiaya: { summary: Dokter mengirim fee, value: { status: 403, message: Akun dokter tidak boleh mengubah field fee., data: {} } }
+                bayarDini: { summary: Membayar sebelum diterima, value: { status: 403, message: Pembayaran hanya bisa dilakukan setelah dokter menerima pesanan., data: {} } }
+                sudahLunas: { summary: Membatalkan yang sudah lunas, value: { status: 403, message: Pesanan yang sudah dibayar tidak bisa dibatalkan., data: {} } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /consultations:
+    get:
+      tags: [Konsultasi]
+      summary: Daftar konsultasi
+      description: |
+        Orang tua melihat konsultasinya sendiri. Dokter hanya melihat konsultasi yang memilih dirinya
+        (`doctor`). Petugas tidak bisa melihat konsultasi (404).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPage'
+        - $ref: '#/components/parameters/sort'
+        - name: filter
+          in: query
+          schema: { type: string }
+          examples:
+            semua: { summary: Tanpa filter, value: '' }
+            terbuka: { summary: Belum dibalas dokter, value: "status='terbuka'" }
+      responses:
+        '200':
+          description: Daftar konsultasi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/Consultation' } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+    post:
+      tags: [Konsultasi]
+      summary: Buka konsultasi dengan dokter pilihan (orang tua, untuk anak sendiri)
+      description: |
+        `doctor` **wajib**: dokter aktif yang menerima konsultasi (`GET /doctors?konsultasi=1`). Hanya
+        dokter itu yang melihat dan membalas. Dokter itu bisa membaca data anak untuk menjawab.
+        `fee` diisi server dari `biaya_konsultasi` dokter. Biaya > 0: status `menunggu_bayar`
+        (`payment_status: belum_bayar`), dokter belum melihatnya sampai orang tua membayar lewat
+        `PATCH /consultations/{id}`. Biaya 0: langsung `terbuka`, `payment_status` kosong.
+        Jangan kirim `fee`, `payment_status`, `payment_method`, atau `paid_at` (`403`).
+        Konsultasi ke dokter yang sedang tidak tersedia (`tersedia_sekarang: false`) **tetap diterima**;
+        dokter biasanya membalas pada jam konsultasinya (`tersedia_berikutnya`).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsultationInput' }
+            example: { child: ID_ANAK, doctor: ID_DOKTER, topic: Nafsu makan, question: 'Anak susah makan sayur, bagaimana caranya?' }
+      responses:
+        '200':
+          description: Konsultasi dibuat (menunggu_bayar kalau dokter mencantumkan biaya, terbuka kalau biaya 0)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Consultation' }
+              examples:
+                berbiaya: { summary: Dokter berbiaya, value: { id: ID_KONSULTASI, child: ID_ANAK, child_name: Salsa, topic: Nafsu makan, question: 'Anak susah makan sayur, bagaimana caranya?', status: menunggu_bayar, fee: 50000, payment_status: belum_bayar, payment_method: '', paid_at: '', doctor: ID_DOKTER, doctor_name: dr. Demo JejakTumbuh, catatan_sistem: '' } }
+                tanpaBiaya: { summary: Biaya belum dicantumkan, value: { id: ID_KONSULTASI, child: ID_ANAK, child_name: Salsa, topic: Nafsu makan, question: 'Anak susah makan sayur, bagaimana caranya?', status: terbuka, fee: 0, payment_status: '', payment_method: '', paid_at: '', doctor: ID_DOKTER, doctor_name: dr. Contoh Kedua, catatan_sistem: '' } }
+        '400':
+          description: Dokter tidak dipilih atau tidak menerima konsultasi
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                tanpaDokter: { summary: Tanpa dokter, value: { status: 400, message: Pilih dokter (doctor) untuk konsultasi., data: {} } }
+                tidakMenerima: { summary: Dokter tidak menerima konsultasi, value: { status: 400, message: Dokter yang dipilih tidak menerima konsultasi., data: {} } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /consultations/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [Konsultasi]
+      summary: Detail konsultasi
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Detail konsultasi
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Consultation' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Konsultasi]
+      summary: Bayar, batalkan, atau tutup konsultasi
+      description: |
+        - **Bayar** (orang tua pemilik, status `menunggu_bayar`): kirim `payment_method` dan
+          `payment_status: lunas` saja. Server mengisi `paid_at` dan mengubah status ke `terbuka`.
+          Pembayaran lunas tidak bisa diubah lagi. Dokter dan peran lain tidak boleh mengubah field
+          pembayaran; `fee` dan `paid_at` tidak bisa diubah siapa pun.
+        - **Batalkan** (orang tua pemilik, hanya selama `menunggu_bayar`): `status: dibatalkan`.
+        - **Tutup** (`status: ditutup`): orang tua pemilik (saat `terbuka` atau `ditangani`) atau dokter
+          yang dipilih (setelah ia membalas, status `ditangani`). `closed_at` diisi server. Konsultasi
+          yang ditutup tidak bisa dibuka lagi. Konsultasi tidak bisa dihapus.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [ditutup, dibatalkan] }
+                payment_method: { type: string, enum: [transfer_bank, e_wallet, tunai] }
+                payment_status: { type: string, enum: [lunas] }
+            examples:
+              bayar: { summary: Bayar (simulasi), value: { payment_method: e_wallet, payment_status: lunas } }
+              batal: { summary: Batalkan sebelum bayar, value: { status: dibatalkan } }
+              tutup: { summary: Tutup, value: { status: ditutup } }
+      responses:
+        '200':
+          description: Konsultasi diubah
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Consultation' }
+              example: { id: ID_KONSULTASI, status: terbuka, fee: 50000, payment_status: lunas, payment_method: e_wallet, paid_at: '2026-12-11 10:00:00.000Z' }
+        '400':
+          description: Dokter sudah tidak menerima konsultasi saat akan dibayar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 400, message: Dokter yang dipilih tidak menerima konsultasi., data: {} }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403':
+          description: Perubahan pembayaran atau status yang tidak diizinkan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                lunas: { summary: Ubah pembayaran lunas, value: { status: 403, message: Pembayaran yang sudah lunas tidak bisa diubah., data: {} } }
+                dokter: { summary: Dokter mengubah pembayaran, value: { status: 403, message: 'Akun dokter tidak boleh mengubah field payment_status.', data: {} } }
+                fee: { summary: Mengubah fee, value: { status: 403, message: 'Akun orang tua tidak boleh mengubah field fee.', data: {} } }
+                metode: { summary: Tanpa metode, value: { status: 403, message: Pilih metode pembayaran terlebih dahulu., data: {} } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /consultation-messages:
+    get:
+      tags: [Konsultasi]
+      summary: Pesan dalam utas konsultasi
+      description: Hanya orang tua pemilik dan dokter yang dipilih yang bisa membaca.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPage'
+        - name: filter
+          in: query
+          schema: { type: string }
+          example: "consultation='ID_KONSULTASI'"
+        - name: sort
+          in: query
+          schema: { type: string }
+          example: created
+      responses:
+        '200':
+          description: Daftar pesan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ConsultationMessage' } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+    post:
+      tags: [Konsultasi]
+      summary: Kirim pesan
+      description: |
+        Pengirim dan perannya diisi server. Hanya orang tua pemilik dan dokter yang dipilih. Balasan
+        pertama dokter itu mengubah status menjadi `ditangani`. Pesan ke konsultasi yang sudah ditutup
+        ditolak. Pesan tidak bisa diubah atau dihapus.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsultationMessageInput' }
+            example: { consultation: ID_KONSULTASI, body: Coba sajikan sayur dalam bentuk yang disukai anak. }
+      responses:
+        '200':
+          description: Pesan terkirim
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsultationMessage' }
+              example: { id: ID_PESAN, consultation: ID_KONSULTASI, body: Coba sajikan sayur dalam bentuk yang disukai anak., sender: ID_DOKTER, sender_role: dokter }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403':
+          description: Tidak boleh mengirim pesan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                ditutup: { summary: Konsultasi sudah ditutup, value: { status: 403, message: Konsultasi sudah ditutup., data: {} } }
+                dokterLain: { summary: Dokter yang tidak dipilih, value: { status: 403, message: Konsultasi ini ditujukan ke dokter lain., data: {} } }
+
+  /facility-links:
+    get:
+      tags: [Penghubungan Faskes]
+      summary: Daftar pengajuan penghubungan anak ke faskes
+      description: |
+        - **Orang tua**: pengajuan untuk anaknya (semua status).
+        - **Petugas** aktif: pengajuan ke fasilitasnya yang `menunggu` atau `diterima`; `parent`
+          disembunyikan dan ada `usia_bulan`.
+        - Dokter: daftar kosong.
+        Status: `menunggu`, `diterima`, `ditolak` (dengan `alasan`), `dilepas`, `dibatalkan`.
+        Satu anak hanya punya satu faskes `diterima` pada satu waktu.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPage'
+        - $ref: '#/components/parameters/sort'
+        - name: filter
+          in: query
+          schema: { type: string }
+          examples:
+            semua: { summary: Tanpa filter, value: '' }
+            menunggu: { summary: Menunggu keputusan petugas, value: "status='menunggu'" }
+      responses:
+        '200':
+          description: Daftar pengajuan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/FacilityLink' } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+    post:
+      tags: [Penghubungan Faskes]
+      summary: Ajukan penghubungan anak ke faskes (orang tua)
+      description: |
+        `facility_id` dicek ke recommendation-service. Status awal `menunggu`. Pengajuan `menunggu`
+        sebelumnya untuk anak itu otomatis `dibatalkan`. Hubungan lama (`diterima`) tetap berlaku
+        sampai pengajuan baru diterima, lalu otomatis `dilepas`. Mengajukan ke faskes yang sudah
+        terhubung ditolak 400.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [child, facility_id]
+              properties:
+                child: { type: string, description: ID anak milik akun ini }
+                facility_id: { type: string, example: fspkmsekeloa001 }
+            example: { child: ID_ANAK, facility_id: fspkmsekeloa001 }
+      responses:
+        '200':
+          description: Pengajuan dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FacilityLink' }
+        '400':
+          description: Fasilitas tidak ada atau anak sudah terhubung ke fasilitas itu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 400, message: Anak ini sudah terhubung ke fasilitas tersebut., data: {} }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '503': { $ref: '#/components/responses/FasilitasTidakBisaDicek' }
+  /facility-links/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [Penghubungan Faskes]
+      summary: Detail pengajuan
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Detail pengajuan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FacilityLink' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Penghubungan Faskes]
+      summary: Terima, tolak, batalkan, atau lepas
+      description: |
+        - **Petugas** fasilitas itu: `menunggu` ke `diterima` atau `ditolak` (wajib `alasan`). Saat
+          diterima, `children.facility_id` dan `facility_name` diisi; hubungan lama anak itu dilepas.
+        - **Orang tua**: `menunggu` ke `dibatalkan`, atau `diterima` ke `dilepas`. Saat dilepas,
+          `children.facility_id` dikosongkan dan jadwal wajib mendatang di faskes itu dibatalkan sistem.
+        `handled_by` dan `decided_at` diisi server. Pengajuan tidak bisa dihapus.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [diterima, ditolak, dibatalkan, dilepas] }
+                alasan: { type: string, maxLength: 500, description: Wajib saat petugas menolak }
+            examples:
+              terima: { summary: Petugas menerima, value: { status: diterima } }
+              tolak: { summary: Petugas menolak, value: { status: ditolak, alasan: Alamat anak di luar wilayah kerja puskesmas } }
+              lepas: { summary: Orang tua melepas hubungan, value: { status: dilepas } }
+      responses:
+        '200':
+          description: Pengajuan diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FacilityLink' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403':
+          description: Perubahan tidak diizinkan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 403, message: Isi alasan penolakan di field alasan., data: {} }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /service-hours:
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Layanan Fasilitas]
+      summary: Jam layanan fasilitas dan jadwal praktik dokter (tanpa login)
+      description: |
+        Satu baris per hari. `hari` 1 = Senin sampai 7 = Minggu; jam dalam **WIB**. Baris layanan
+        fasilitas punya `service` dan `facility_id`; baris dokter punya `doctor` dan `keperluan`:
+        `home_service` (jadwal praktik dengan slot dan kuota) atau `konsultasi` (jam dokter biasanya
+        membalas konsultasi, `durasi_slot_menit` dan `kuota` bernilai 0).
+        Data contoh: layanan rutin UPTD Puskesmas Dago (Sen-Kam 07:30-11:00, Jum-Sab 07:30-10:00,
+        slot 30 menit, kuota 5) dan dokter demo (Sen-Jum 15:00-18:00, slot 60 menit, kuota 1).
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPage'
+        - name: filter
+          in: query
+          schema: { type: string }
+          examples:
+            layanan: { summary: Jam satu layanan, value: "service='lydagorutin0001'" }
+      responses:
+        '200':
+          description: Daftar jam
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/ServiceHour' } }
+    post:
+      tags: [Layanan Fasilitas]
+      summary: Tambah jam layanan (petugas untuk layanannya) atau jadwal praktik (dokter)
+      description: |
+        - **Petugas**: wajib `service` milik fasilitasnya; `facility_id` diisi server.
+        - **Dokter**: tanpa `service`; `doctor` diisi dirinya. `keperluan` `home_service` (bawaan, untuk
+          slot home service) atau `konsultasi` (cukup `hari`, `jam_mulai`, `jam_selesai`).
+        Validasi: `jam_mulai` < `jam_selesai` (format HH:MM), rentang habis dibagi
+        `durasi_slot_menit` (5-480), `kuota` 1-500, tidak bertabrakan dengan jam lain (keperluan yang
+        sama) di hari yang sama. Jam konsultasi hanya dicek format dan tabrakannya.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceHourInput' }
+            examples:
+              petugas: { summary: Petugas, jam layanan fasilitas, value: { service: lydagorutin0001, hari: 1, jam_mulai: '13:00', jam_selesai: '14:00', durasi_slot_menit: 30, kuota: 3 } }
+              konsultasi: { summary: Dokter, jam konsultasi, value: { keperluan: konsultasi, hari: 6, jam_mulai: '19:00', jam_selesai: '21:00' } }
+      responses:
+        '200':
+          description: Jam dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceHour' }
+        '400':
+          description: Jam tidak valid atau bertabrakan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /service-hours/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Layanan Fasilitas]
+      summary: Detail jam layanan (tanpa login)
+      responses:
+        '200':
+          description: Detail jam
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceHour' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Layanan Fasilitas]
+      summary: Ubah jam (pemiliknya)
+      description: Boleh mengubah `hari`, `jam_mulai`, `jam_selesai`, `durasi_slot_menit`, `kuota`. Jadwal yang sudah dibuat tidak ikut berubah.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceHourInput' }
+            example: { kuota: 6 }
+      responses:
+        '200':
+          description: Jam diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceHour' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Layanan Fasilitas]
+      summary: Hapus jam (pemiliknya)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: 'Terhapus, tanpa isi' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /service-slots:
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Layanan Fasilitas]
+      summary: Slot tersedia satu layanan (tanpa login, tanpa cache)
+      description: |
+        Hanya slot yang belum lewat, sesuai jam layanan, dan kuotanya belum penuh. `from`/`to` tanggal
+        WIB `YYYY-MM-DD`; bawaan hari ini sampai 14 hari ke depan; rentang maksimal 31 hari.
+        Kirim `mulai` sebagai `scheduled_at` saat membuat atau memindah jadwal.
+      parameters:
+        - { name: service, in: query, required: true, schema: { type: string }, example: lydagorutin0001 }
+        - { name: from, in: query, schema: { type: string, format: date }, example: '2026-12-14' }
+        - { name: to, in: query, schema: { type: string, format: date }, example: '2026-12-19' }
+      responses:
+        '200':
+          description: Daftar slot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      name: { type: string }
+                      facility_id: { type: string }
+                      layanan_rutin: { type: boolean }
+                      fee: { type: integer }
+                      fee_keterangan: { type: string }
+                  from: { type: string }
+                  to: { type: string }
+                  zona_waktu: { type: string }
+                  totalItems: { type: integer }
+                  items: { type: array, items: { $ref: '#/components/schemas/Slot' } }
+        '400':
+          description: Parameter tidak valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 400, message: Parameter service wajib diisi., data: {} }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /doctors:
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Dokter]
+      summary: Daftar dokter aktif (tanpa login, tanpa cache)
+      description: |
+        Hanya akun `dokter` dengan `status_akun = aktif`, hanya field publik (tanpa email, telepon,
+        atau alamat). Biaya 0 berarti biaya belum dicantumkan (`biaya_keterangan`,
+        `biaya_konsultasi_keterangan`). `tersedia_sekarang` dan `tersedia_berikutnya` dihitung saat
+        request dari `jadwal_konsultasi` (WIB). Dokter demo dan dokter contoh kedua adalah data
+        contoh, bukan dokter sungguhan.
+      parameters:
+        - { name: konsultasi, in: query, description: '1 = hanya yang menerima konsultasi', schema: { type: string, enum: ['1', '0'] } }
+        - { name: home_service, in: query, description: '1 = hanya yang menerima home service', schema: { type: string, enum: ['1', '0'] } }
+        - { name: page, in: query, schema: { type: integer, default: 1, minimum: 1 } }
+        - { name: perPage, in: query, schema: { type: integer, default: 30, maximum: 100 } }
+      responses:
+        '200':
+          description: Daftar dokter
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/DoctorPublic' } }
+  /doctors/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Dokter]
+      summary: Profil publik satu dokter aktif (tanpa login, tanpa cache)
+      description: Sama dengan item `GET /doctors`. ID yang bukan dokter aktif dibalas 404.
+      responses:
+        '200':
+          description: Profil dokter
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DoctorPublic' }
+              example:
+                id: ID_DOKTER
+                name: dr. Demo JejakTumbuh
+                spesialisasi: Dokter umum (data contoh)
+                tempat_praktik: Praktik dokter demo, Coblong, Kota Bandung (data contoh)
+                biaya_konsultasi: 50000
+                biaya_konsultasi_keterangan: ''
+                terima_konsultasi: true
+                jadwal_konsultasi: [{ hari: 1, nama_hari: Senin, jam_mulai: '19:00', jam_selesai: '21:00' }]
+                tersedia_sekarang: false
+                tersedia_berikutnya: '2026-12-11 12:00:00.000Z'
+        '404': { $ref: '#/components/responses/NotFound' }
+  /doctors/{id}/slots:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Dokter]
+      summary: Slot home service tersedia seorang dokter (tanpa login, tanpa cache)
+      description: |
+        Sama seperti `/service-slots`, dari jadwal praktik dokter dikurangi pesanan home service yang
+        masih menunggu, diterima, atau selesai. Dokter yang tidak menerima home service dibalas 400;
+        ID yang bukan dokter aktif dibalas 404.
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date }, example: '2026-12-14' }
+        - { name: to, in: query, schema: { type: string, format: date }, example: '2026-12-18' }
+      responses:
+        '200':
+          description: Daftar slot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  doctor: { $ref: '#/components/schemas/DoctorPublic' }
+                  from: { type: string }
+                  to: { type: string }
+                  zona_waktu: { type: string }
+                  totalItems: { type: integer }
+                  items: { type: array, items: { $ref: '#/components/schemas/Slot' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /next-checkup:
+    get:
+      tags: [Jadwal Pemeriksaan]
+      summary: Jadwal pemeriksaan wajib berikutnya seorang anak (orang tua)
+      description: |
+        Jadwal wajib terdekat yang masih `menunggu`/`dikonfirmasi` beserta aksi yang tersedia
+        (`konfirmasi_hadir` sebelum jam jadwal, `pindah`, dan `ukur_mandiri` hanya pada hari
+        pemeriksaan WIB; di hari lain `catatan` menjelaskannya) dan tautan slot untuk pindah. `jadwal` null
+        kalau belum ada (misalnya anak belum terhubung ke faskes; lihat `catatan`).
+
+        Jadwal wajib dibuat otomatis sekali sehari (01:00 WIB) untuk anak yang terhubung ke faskes
+        dengan layanan rutin: satu untuk bulan ini (kalau masih ada slot) dan satu untuk bulan depan,
+        di slot tersedia pertama. Frekuensi bulanan adalah keputusan tim JejakTumbuh (README). Jadwal
+        yang dibatalkan petugas tetap dihitung (tidak dibuat ulang). Hari libur nasional belum
+        diperhitungkan; petugas bisa memindah jadwal.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: child, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Jadwal wajib berikutnya
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  child: { type: object, properties: { id: { type: string }, name: { type: string } } }
+                  fasilitas_terhubung:
+                    type: object
+                    nullable: true
+                    properties: { facility_id: { type: string }, facility_name: { type: string } }
+                  jadwal:
+                    nullable: true
+                    allOf:
+                      - $ref: '#/components/schemas/Appointment'
+                      - type: object
+                        properties:
+                          tanggal_wib: { type: string, example: '2026-12-12' }
+                          hari: { type: string, example: Sabtu }
+                          jam_wib: { type: string, example: '07:30' }
+                          sudah_lewat: { type: boolean }
+                  aksi: { type: array, items: { type: string, enum: [konfirmasi_hadir, pindah, ukur_mandiri] } }
+                  slot_pindah: { type: string, example: '/api/service-slots?service=lydagorutin0001' }
+                  catatan: { type: string }
+              example:
+                child: { id: ID_ANAK, name: Raka }
+                fasilitas_terhubung: { facility_id: fspkmdago000001, facility_name: UPTD Puskesmas Dago }
+                jadwal: { id: ID_JADWAL, jenis: wajib, status: dikonfirmasi, konfirmasi_orang_tua: belum, bulan_wajib: '2026-12', scheduled_at: '2026-12-12 00:30:00.000Z', tanggal_wib: '2026-12-12', hari: Sabtu, jam_wib: '07:30', facility_id: fspkmdago000001, facility_name: UPTD Puskesmas Dago, facility_address: 'Jl. Ir. H. Juanda No.360, Dago, Kec. Coblong, Bandung', service: lydagorutin0001, service_name: Penimbangan dan pengukuran anak, sudah_lewat: false }
+                aksi: [konfirmasi_hadir, pindah, ukur_mandiri]
+                slot_pindah: '/api/service-slots?service=lydagorutin0001'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /panduan-ukur:
+    get:
+      security: [{}, { apiKeyMitra: [] }]
+      tags: [Panduan Ukur]
+      summary: Panduan menimbang dan mengukur anak (tanpa login, di-cache 30 detik)
+      description: |
+        Isi diringkas dari sumber resmi; setiap bagian mencantumkan `sumber` (nama, bagian, url):
+        Permenkes RI No. 2 Tahun 2020 (posisi ukur dan koreksi 0,7 cm), Petunjuk Teknis Pemantauan
+        Pertumbuhan Kemenkes 2025 (langkah menimbang dan mengukur), dan Buku KIA 2024 (pemantauan
+        tiap bulan). `todo` berisi bagian yang belum punya sumber resmi dan sengaja belum diisi.
+        `usia_bulan` (0-228) menyaring bagian yang berlaku untuk usia itu.
+      parameters:
+        - { name: usia_bulan, in: query, schema: { type: integer, minimum: 0, maximum: 228 }, example: 18 }
+      responses:
+        '200':
+          description: Panduan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  judul: { type: string }
+                  diperbarui: { type: string, description: Tanggal isi panduan terakhir diperiksa terhadap sumber }
+                  usia_bulan: { type: integer, description: Hanya ada kalau parameter usia_bulan dikirim }
+                  catatan_umum:
+                    type: array
+                    items: { type: object, properties: { isi: { type: string }, sumber: { type: array, items: { $ref: '#/components/schemas/SumberPanduan' } } } }
+                  bagian:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, example: ukur_panjang_badan }
+                        judul: { type: string }
+                        usia_min_bulan: { type: integer }
+                        usia_maks_bulan: { type: integer }
+                        langkah: { type: array, items: { type: string } }
+                        sumber: { type: array, items: { $ref: '#/components/schemas/SumberPanduan' } }
+                  todo: { type: array, items: { type: string } }
+        '400':
+          description: usia_bulan tidak valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 400, message: Parameter usia_bulan harus bilangan bulat 0 sampai 228., data: {} }
+
+  /snack-logs:
+    get:
+      tags: [Riwayat Jajan]
+      summary: Daftar riwayat jajan
+      description: |
+        Orang tua melihat riwayat jajan anaknya. Dokter bisa membaca riwayat jajan anak yang terkait
+        pesanan home service yang ia terima atau konsultasi yang ia tangani. Petugas tidak bisa melihat
+        (daftar kosong, detail 404).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPage'
+        - name: filter
+          in: query
+          schema: { type: string }
+          example: "child='ID_ANAK' && eaten_at >= '2026-12-01 00:00:00'"
+        - name: sort
+          in: query
+          schema: { type: string }
+          example: -eaten_at
+      responses:
+        '200':
+          description: Daftar catatan jajan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/SnackLog' } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+    post:
+      tags: [Riwayat Jajan]
+      summary: Catat jajanan yang dimakan anak (orang tua, untuk anak sendiri)
+      description: |
+        Kirim angka label gizi **per takaran saji** yang sama dengan yang dikirim ke CekJajan, jumlah porsi
+        yang dimakan, dan respons CekJajan apa adanya di `cekjajan_result`. `nutri_level` dan `ringkasan`
+        diisi dari respons itu bila kosong. `source` selalu `CekJajan (MandaBita)` dan `parent` diisi server.
+        Angka gizi tidak boleh negatif, takaran saji dan porsi harus lebih dari 0, tanggal tidak boleh
+        di masa depan.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SnackLogInput' }
+            example:
+              child: ID_ANAK
+              eaten_at: '2026-12-08 00:00:00'
+              name: Wafer cokelat
+              serving_size: 30
+              serving_unit: g
+              portions: 2
+              gula_g: 10
+              natrium_mg: 50
+              lemak_g: 3
+              cekjajan_result: { nutri_level: C, ringkasan: ISI_DARI_RESPONS_CEKJAJAN }
+      responses:
+        '200':
+          description: Catatan tersimpan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SnackLog' }
+              example: { id: ID_CATATAN, child: ID_ANAK, parent: ID_ORANG_TUA, eaten_at: '2026-12-08 00:00:00.000Z', name: Wafer cokelat, serving_size: 30, serving_unit: g, portions: 2, gula_g: 10, natrium_mg: 50, lemak_g: 3, nutri_level: C, ringkasan: ISI_DARI_RESPONS_CEKJAJAN, source: CekJajan (MandaBita) }
+        '400':
+          description: Data tidak valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                porsi: { summary: Porsi 0, value: { status: 400, message: Jumlah porsi yang dimakan harus lebih dari 0., data: {} } }
+                negatif: { summary: Angka negatif, value: { status: 400, message: Nilai gula_g tidak boleh negatif., data: {} } }
+                tanpaHasil: { summary: Tanpa respons CekJajan, value: { status: 400, message: Hasil penilaian CekJajan (cekjajan_result) wajib diisi dengan respons CekJajan berupa objek JSON., data: {} } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /snack-logs/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [Riwayat Jajan]
+      summary: Detail catatan jajan
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Detail catatan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SnackLog' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Riwayat Jajan]
+      summary: Ubah catatan jajan (orang tua pemilik)
+      description: Validasinya sama dengan saat mencatat. Dokter terkait hanya bisa membaca (403).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SnackLogInput' }
+            example: { portions: 1.5 }
+      responses:
+        '200':
+          description: Catatan diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SnackLog' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Riwayat Jajan]
+      summary: Hapus catatan jajan (orang tua pemilik)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Terhapus }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /snack-summary:
+    get:
+      tags: [Riwayat Jajan]
+      summary: Ringkasan gula, natrium, dan lemak dari jajanan satu anak
+      description: |
+        Untuk orang tua pemilik anak dan dokter yang terkait anak itu; selain itu 404 (petugas juga 404).
+        Semua angka gizi dikali jumlah porsi. Rata-rata per hari = total dibagi jumlah hari dalam rentang
+        (inklusif). Batas anjuran sesuai usia anak pada tanggal `to` dan jenis kelaminnya:
+        - **Gula**: pedoman WHO 2015, gula bebas kurang dari 10% energi, dengan energi dari AKG 2019
+          (gram = energi x 10% / 4). Tidak dihitung (`null`) untuk usia di bawah 2 tahun. Label gizi
+          mencantumkan gula total, jadi perbandingan ini perkiraan kasar.
+        - **Natrium dan lemak**: AKG Permenkes 28/2019. AKG adalah angka kecukupan, bukan batas maksimum.
+        Kalau tidak ada sumber untuk suatu usia atau zat, `batas_harian.nilai` dan `persen_batas` bernilai `null`.
+        Rekomendasi berbasis aturan (di bawah 50%, 50% ke atas, 100% ke atas dari batas) dengan label
+        bahwa ini perkiraan dari jajanan yang dicatat, bukan seluruh asupan anak.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: child
+          in: query
+          required: true
+          schema: { type: string }
+          example: ID_ANAK
+        - name: from
+          in: query
+          description: 'YYYY-MM-DD. Bawaan: 6 hari sebelum to'
+          schema: { type: string, format: date }
+          example: '2026-12-04'
+        - name: to
+          in: query
+          description: 'YYYY-MM-DD. Bawaan: hari ini (WIB), atau from + 6 hari bila hanya from yang diisi. Rentang maksimal 366 hari'
+          schema: { type: string, format: date }
+          example: '2026-12-10'
+      responses:
+        '200':
+          description: Ringkasan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SnackSummary' }
+              example:
+                child: { id: ID_ANAK, name: Uji Jajan, sex: P }
+                rentang: { from: '2026-12-04', to: '2026-12-10', jumlah_hari: 7 }
+                usia_bulan: 57
+                kelompok_usia: 4-6 tahun
+                jumlah_jajanan: 3
+                jumlah_porsi: 3.5
+                zat:
+                  gula:
+                    satuan: g
+                    total: 26
+                    rata_rata_harian: 3.7
+                    penyumbang_terbesar: { name: Wafer, jumlah: 25, persen_dari_total: 96.2 }
+                    batas_harian: { nilai: 35, jenis: batas_atas, sumber: { kode: WHO2015, judul: 'WHO Guideline: Sugars intake for adults and children', tahun: 2015, url: 'https://www.who.int/publications/i/item/9789241549028' }, catatan: 'Kurang dari 10% energi (1400 kkal menurut AKG 2019). Label gizi mencantumkan gula total, sedangkan pedoman WHO tentang gula bebas, jadi ini perkiraan kasar.' }
+                    persen_batas: 10.6
+                  natrium:
+                    satuan: mg
+                    total: 425
+                    rata_rata_harian: 60.7
+                    penyumbang_terbesar: { name: Keripik, jumlah: 300, persen_dari_total: 70.6 }
+                    batas_harian: { nilai: 900, jenis: angka_kecukupan, sumber: { kode: AKG2019, judul: Permenkes RI No. 28 Tahun 2019 tentang Angka Kecukupan Gizi yang Dianjurkan untuk Masyarakat Indonesia, tahun: 2019, url: 'https://peraturan.go.id/files/bn956-2019.pdf' }, catatan: 'AKG adalah angka kecukupan harian, bukan batas maksimum.' }
+                    persen_batas: 6.7
+                  lemak:
+                    satuan: g
+                    total: 15.5
+                    rata_rata_harian: 2.2
+                    penyumbang_terbesar: { name: Keripik, jumlah: 8, persen_dari_total: 51.6 }
+                    batas_harian: { nilai: 50, jenis: angka_kecukupan, sumber: { kode: AKG2019 }, catatan: 'AKG adalah angka kecukupan harian, bukan batas maksimum.' }
+                    persen_batas: 4.4
+                rekomendasi:
+                  - Rata-rata gula dari jajanan masih di bawah separuh batas gula harian WHO (10.6%).
+                  - Rata-rata garam (natrium) dari jajanan masih di bawah separuh AKG harian (6.7%).
+                  - Rata-rata lemak dari jajanan masih di bawah separuh AKG harian (4.4%).
+                label: Perkiraan dari jajanan yang dicatat saja, bukan seluruh asupan anak. Untuk penilaian gizi lengkap, konsultasikan dengan tenaga kesehatan.
+                sumber_data: CekJajan (MandaBita)
+        '400':
+          description: Parameter tidak valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                tanpaChild: { summary: Tanpa child, value: { status: 400, message: Parameter child wajib diisi., data: {} } }
+                urutan: { summary: from setelah to, value: { status: 400, message: Tanggal from tidak boleh setelah tanggal to., data: {} } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404':
+          description: Anak tidak ada atau tidak boleh dilihat akun ini
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 404, message: Data anak tidak ditemukan., data: {} }
+
+  /consultations/{id}/dibaca:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      tags: [Ringkasan]
+      summary: Tandai konsultasi sudah dibaca (orang tua pemilik atau dokter yang dipilih)
+      description: |
+        Mengisi `dibaca_orang_tua_at` (orang tua pemilik) atau `dibaca_dokter_at` (dokter yang
+        dipilih) dengan waktu sekarang. Akun lain, termasuk admin dan petugas, dibalas `404`.
+        Tanpa body.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Ditandai
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  dibaca_orang_tua_at: { type: string }
+                  dibaca_dokter_at: { type: string }
+              example: { id: ID_KONSULTASI, dibaca_orang_tua_at: '2026-12-11 10:00:00.000Z' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /facility-links/{id}/dibaca:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      tags: [Ringkasan]
+      summary: Tandai pengajuan faskes sudah dilihat (orang tua pemilik)
+      description: Mengisi `dilihat_orang_tua_at`. Pengajuan yang ditolak dan belum dilihat dihitung di `/ringkasan-saya`. Akun lain `404`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Ditandai
+          content:
+            application/json:
+              example: { id: ID_PENGAJUAN, dilihat_orang_tua_at: '2026-12-11 10:00:00.000Z' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /home-visits/{id}/dibaca:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      tags: [Ringkasan]
+      summary: Tandai pesanan home service sudah dilihat (orang tua pemilik)
+      description: Mengisi `dilihat_orang_tua_at`. Pesanan yang statusnya diubah dokter setelah waktu itu dihitung di `/ringkasan-saya`. Akun lain `404`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Ditandai
+          content:
+            application/json:
+              example: { id: ID_PESANAN, dilihat_orang_tua_at: '2026-12-11 10:00:00.000Z' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /ringkasan-saya:
+    get:
+      tags: [Ringkasan]
+      summary: Angka badge notifikasi dan dashboard sesuai peran yang login
+      description: |
+        Tidak di-cache di gateway (`Cache-Control: no-store`). Akun yang belum aktif dibalas `403`.
+        Isi `angka` per peran:
+        - **orang_tua**: `konsultasi_belum_dibaca`, `jadwal_wajib_belum_dikonfirmasi_7_hari` (jadwal wajib
+          `dikonfirmasi` dengan `konfirmasi_orang_tua: belum` dalam 7 hari ke depan),
+          `pengajuan_faskes_ditolak_belum_dilihat`, `home_service_status_berubah_belum_dilihat`.
+        - **dokter** (konsultasi `menunggu_bayar` dan `dibatalkan` tidak dihitung):
+          `konsultasi_belum_dibalas` (`terbuka` atau `ditangani`, dan pesan terakhirnya, atau pertanyaan
+          awalnya, dari orang tua), `konsultasi_belum_dibaca`, `home_service_menunggu`,
+          `kunjungan_hari_ini` (pesanan diterima atau selesai, tanggal WIB hari ini), `tersedia_sekarang`.
+        - **petugas** (fasilitasnya): `pengajuan_menunggu`, `jadwal_hari_ini` (selain dibatalkan dan
+          ditolak), `jadwal_mendatang_belum_dikonfirmasi_orang_tua` (jadwal wajib),
+          `jadwal_hari_ini_belum_diukur` (dikonfirmasi tanpa pengukuran).
+        - **admin**: `akun_menunggu_verifikasi` ditambah semua angka `GET /admin/ringkasan`.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Angka ringkasan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RingkasanSaya' }
+              examples:
+                orangTua: { summary: Orang tua, value: { peran: orang_tua, waktu: '2026-12-11T10:00:00.000Z', angka: { konsultasi_belum_dibaca: 1, jadwal_wajib_belum_dikonfirmasi_7_hari: 1, pengajuan_faskes_ditolak_belum_dilihat: 0, home_service_status_berubah_belum_dilihat: 1 } } }
+                dokter: { summary: Dokter, value: { peran: dokter, waktu: '2026-12-11T10:00:00.000Z', angka: { konsultasi_belum_dibalas: 2, konsultasi_belum_dibaca: 2, home_service_menunggu: 1, kunjungan_hari_ini: 0, tersedia_sekarang: false } } }
+                petugas: { summary: Petugas, value: { peran: petugas, waktu: '2026-12-11T10:00:00.000Z', angka: { pengajuan_menunggu: 3, jadwal_hari_ini: 5, jadwal_mendatang_belum_dikonfirmasi_orang_tua: 4, jadwal_hari_ini_belum_diukur: 2 } } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /admin/akun:
+    get:
+      tags: [Admin]
+      summary: Daftar akun dokter dan petugas (hanya admin)
+      description: |
+        Hanya field `id`, `name`, `email`, `role`, `status_akun`, `alasan_penolakan`, `tanggal_daftar`,
+        ditambah `facility_id` dan `facility_name` untuk petugas, serta `spesialisasi` dan
+        `tempat_praktik` untuk dokter. Tanpa telepon, alamat, biaya, atau field privat lain.
+        Akun orang tua dan admin tidak ditampilkan. Urut dari yang paling lama mendaftar.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: status_akun
+          in: query
+          schema: { type: string, enum: [aktif, menunggu_verifikasi, ditolak] }
+        - name: role
+          in: query
+          schema: { type: string, enum: [dokter, petugas] }
+        - $ref: '#/components/parameters/page'
+        - name: perPage
+          in: query
+          schema: { type: integer, default: 30, maximum: 100 }
+      responses:
+        '200':
+          description: Daftar akun
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      items: { type: array, items: { $ref: '#/components/schemas/AkunUntukAdmin' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /admin/akun/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    patch:
+      tags: [Admin]
+      summary: Verifikasi akun dokter atau petugas (hanya admin)
+      description: |
+        Body hanya boleh berisi `status_akun` (`aktif` atau `ditolak`) dan `alasan_penolakan` (wajib
+        kalau ditolak, maksimal 300 karakter; dikosongkan kalau aktif). Ditolak `403`: field lain
+        (role, email, password, nama, fasilitas, profil), akun admin lain, akun sendiri, dan akun
+        orang tua.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status_akun]
+              properties:
+                status_akun: { type: string, enum: [aktif, ditolak] }
+                alasan_penolakan: { type: string, maxLength: 300 }
+            examples:
+              setujui: { summary: Setujui, value: { status_akun: aktif } }
+              tolak: { summary: Tolak, value: { status_akun: ditolak, alasan_penolakan: Nomor STR tidak bisa diverifikasi. } }
+      responses:
+        '200':
+          description: Status diubah
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AkunUntukAdmin' }
+        '400':
+          description: Status bukan aktif/ditolak, atau alasan kosong saat menolak
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { status: 400, message: Isi alasan_penolakan saat menolak akun., data: {} }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403':
+          description: Bukan admin, field terlarang, akun admin, akun sendiri, atau akun orang tua
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                field: { summary: Mengubah email, value: { status: 403, message: 'Admin hanya bisa mengubah status_akun dan alasan_penolakan, tidak bisa mengubah email.', data: {} } }
+                sendiri: { summary: Akun sendiri, value: { status: 403, message: Admin tidak bisa mengubah status akunnya sendiri., data: {} } }
+                orangTua: { summary: Akun orang tua, value: { status: 403, message: Akun orang tua tidak dikelola admin. Admin hanya memverifikasi akun dokter dan petugas., data: {} } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/ringkasan:
+    get:
+      tags: [Admin]
+      summary: Angka ringkasan (hanya admin)
+      description: Angka saja, tanpa nama, ID, atau data pribadi. Jadwal bulan ini memakai bulan WIB.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Angka ringkasan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RingkasanAdmin' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /admin/pantau/konsultasi:
+    get:
+      tags: [Pemantauan Admin]
+      summary: Pantau konsultasi (tanpa topik, pertanyaan, dan isi pesan)
+      description: |
+        Diurutkan dari yang terbaru dibuat. `waktu_balasan_terakhir` = pesan dokter terakhir (null kalau
+        belum dibalas). `payment_status` null untuk konsultasi tanpa biaya. Saring `dari`/`sampai` pada tanggal dibuat.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPagePantau'
+        - { name: status, in: query, schema: { type: string, enum: [menunggu_bayar, terbuka, ditangani, ditutup, dibatalkan] } }
+        - { name: dokter, in: query, description: ID akun dokter, schema: { type: string } }
+        - $ref: '#/components/parameters/dariPantau'
+        - $ref: '#/components/parameters/sampaiPantau'
+      responses:
+        '200':
+          description: Daftar berhalaman
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      saringan: { type: object, description: Saringan yang dipakai }
+                      items: { type: array, items: { $ref: '#/components/schemas/PantauKonsultasi' } }
+              example: { page: 1, perPage: 30, totalItems: 1, totalPages: 1, saringan: { status: ditangani }, items: [{ id: ID_KONSULTASI, dibuat: '2026-12-10 01:00:00.000Z', status: ditangani, payment_status: lunas, nama_dokter: dr. Demo JejakTumbuh, nama_orang_tua: Demo Orang Tua, nama_anak: 'S***a', umur_anak_tahun: 8, jumlah_pesan: 3, waktu_balasan_terakhir: '2026-12-10 05:00:00.000Z' }] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /admin/pantau/kunjungan:
+    get:
+      tags: [Pemantauan Admin]
+      summary: Pantau home service (tanpa alamat lengkap dan keluhan)
+      description: |
+        Diurutkan dari waktu kunjungan terbaru. `nama_dokter` = dokter yang dipilih orang tua. `area` = alamat
+        kasar. Saring `dokter` (dokter yang dipilih) dan `dari`/`sampai` pada waktu kunjungan.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPagePantau'
+        - { name: status, in: query, schema: { type: string, enum: [menunggu, diterima, ditolak, selesai, dibatalkan] } }
+        - { name: dokter, in: query, description: ID akun dokter, schema: { type: string } }
+        - $ref: '#/components/parameters/dariPantau'
+        - $ref: '#/components/parameters/sampaiPantau'
+      responses:
+        '200':
+          description: Daftar berhalaman
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      saringan: { type: object, description: Saringan yang dipakai }
+                      items: { type: array, items: { $ref: '#/components/schemas/PantauKunjungan' } }
+              example: { page: 1, perPage: 30, totalItems: 1, totalPages: 1, saringan: {}, items: [{ id: ID_PESANAN, waktu_kunjungan: '2026-12-14 08:00:00.000Z', status: diterima, payment_status: lunas, nama_dokter: dr. Demo JejakTumbuh, nama_orang_tua: Demo Orang Tua, nama_anak: 'R**a', area: 'Coblong, Kota Bandung' }] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /admin/pantau/jadwal:
+    get:
+      tags: [Pemantauan Admin]
+      summary: Pantau jadwal pemeriksaan (tanpa catatan)
+      description: |
+        Diurutkan dari waktu terbaru. `konfirmasi_hadir` null untuk jadwal tambahan. Saring `faskes` dan
+        `dari`/`sampai` pada waktu jadwal.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPagePantau'
+        - { name: faskes, in: query, description: ID fasilitas, schema: { type: string, example: fspkmdago000001 } }
+        - { name: status, in: query, schema: { type: string, enum: [menunggu, dikonfirmasi, ditolak, selesai, selesai_mandiri, dibatalkan] } }
+        - $ref: '#/components/parameters/dariPantau'
+        - $ref: '#/components/parameters/sampaiPantau'
+      responses:
+        '200':
+          description: Daftar berhalaman
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      saringan: { type: object, description: Saringan yang dipakai }
+                      items: { type: array, items: { $ref: '#/components/schemas/PantauJadwal' } }
+              example: { page: 1, perPage: 30, totalItems: 1, totalPages: 1, saringan: { faskes: fspkmdago000001 }, items: [{ id: ID_JADWAL, waktu: '2026-12-12 00:30:00.000Z', jenis: wajib, status: dikonfirmasi, konfirmasi_hadir: belum, facility_id: fspkmdago000001, nama_faskes: UPTD Puskesmas Dago, nama_layanan: Penimbangan dan pengukuran anak, nama_anak: 'R**a' }] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /admin/pantau/pengukuran:
+    get:
+      tags: [Pemantauan Admin]
+      summary: Pantau pengukuran (tanpa berat, tinggi, IMT, z-score, dan status gizi)
+      description: |
+        Hanya kapan, dari sumber mana, dan di faskes mana pengukuran dicatat. Faskes diisi kalau pengukuran
+        lewat jadwal. `umur_anak_tahun` = umur saat diukur. Saring `dari`/`sampai` pada tanggal ukur.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPagePantau'
+        - { name: sumber, in: query, schema: { type: string, enum: [faskes, mandiri, catatan_orang_tua] } }
+        - { name: faskes, in: query, description: ID fasilitas, schema: { type: string, example: fspkmdago000001 } }
+        - $ref: '#/components/parameters/dariPantau'
+        - $ref: '#/components/parameters/sampaiPantau'
+      responses:
+        '200':
+          description: Daftar berhalaman
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      saringan: { type: object, description: Saringan yang dipakai }
+                      items: { type: array, items: { $ref: '#/components/schemas/PantauPengukuran' } }
+              example: { page: 1, perPage: 30, totalItems: 1, totalPages: 1, saringan: { sumber: faskes }, items: [{ id: ID_PENGUKURAN, tanggal_ukur: '2026-11-01 00:00:00.000Z', sumber: faskes, facility_id: fspkmdago000001, nama_faskes: UPTD Puskesmas Dago, nama_anak: 'R**a', umur_anak_tahun: 2 }] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+  /admin/faskes:
+    get:
+      tags: [Pemantauan Admin]
+      summary: Daftar faskes dengan layanan aktif, jam, petugas, anak terhubung, jadwal bulan ini
+      description: |
+        Layanan aktif = layanan yang punya minimal satu jam layanan (bisa dipesan); layanan tanpa jam
+        dihitung di `jumlah_layanan_tanpa_jam`. `jadwal_bulan_ini` menghitung semua status, bulan WIB.
+        Data fasilitas diambil dari recommendation-service (503 kalau tidak bisa dihubungi).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/perPagePantau'
+        - { name: type, in: query, schema: { type: string, example: puskesmas } }
+        - { name: q, in: query, description: Bagian nama faskes, schema: { type: string, example: dago } }
+      responses:
+        '200':
+          description: Daftar faskes
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListMeta'
+                  - type: object
+                    properties:
+                      bulan: { type: string, example: 2026-12 }
+                      items: { type: array, items: { $ref: '#/components/schemas/PantauFaskes' } }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '503': { $ref: '#/components/responses/FasilitasTidakBisaDicek' }
+  /admin/faskes/{id}:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    get:
+      tags: [Pemantauan Admin]
+      summary: Rincian satu faskes, ditambah nama petugas
+      description: Isi sama dengan daftar, ditambah `petugas` (id, nama, status_akun; tanpa email dan telepon).
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Rincian faskes
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PantauFaskes'
+                  - type: object
+                    properties:
+                      petugas:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string }
+                            nama: { type: string }
+                            status_akun: { type: string, enum: [aktif, menunggu_verifikasi, ditolak] }
+        '401': { $ref: '#/components/responses/LoginDiperlukan' }
+        '403': { $ref: '#/components/responses/Dilarang' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/FasilitasTidakBisaDicek' }
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       description: Token dari endpoint login
+    apiKeyMitra:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        Opsional, untuk kelompok mitra. Diberikan tim JejakTumbuh; dicabut dengan menghapusnya dari
+        daftar key di gateway. Tanpa key, endpoint publik tetap bisa dipakai dengan batas per IP.
   parameters:
     id:
       name: id
@@ -537,7 +2446,27 @@ components:
       in: query
       description: "Nama field, awali `-` untuk urutan menurun. Contoh: `-created`, `name`"
       schema: { type: string }
+    perPagePantau:
+      name: perPage
+      in: query
+      schema: { type: integer, default: 30, maximum: 100 }
+    dariPantau:
+      name: dari
+      in: query
+      description: Tanggal WIB YYYY-MM-DD, termasuk
+      schema: { type: string, example: 2026-12-01 }
+    sampaiPantau:
+      name: sampai
+      in: query
+      description: Tanggal WIB YYYY-MM-DD, termasuk
+      schema: { type: string, example: 2026-12-31 }
   responses:
+    KunciTidakValid:
+      description: Header X-API-Key dikirim tetapi key tidak terdaftar atau sudah dicabut. Dibalas gateway.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 401, message: 'API key tidak valid. Hubungi tim JejakTumbuh untuk mendapatkan key, atau panggil endpoint publik tanpa header X-API-Key.' }
     BadRequest:
       description: Data tidak valid
       content:
@@ -578,6 +2507,22 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
           example: { status: 429, message: Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi., data: {} }
+    Dilarang:
+      description: Peran atau perubahan tidak diizinkan (dicek hook growth-service, pesan berbahasa Indonesia)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            peran: { summary: Peran tidak sesuai, value: { status: 403, message: Hanya akun orang tua yang bisa membuat jadwal pemeriksaan., data: {} } }
+            bukanMilik: { summary: Anak milik akun lain, value: { status: 403, message: Anak ini bukan milik akun Anda., data: {} } }
+            status: { summary: Perpindahan status tidak boleh, value: { status: 403, message: 'Status tidak bisa diubah dari "menunggu" menjadi "selesai" oleh akun petugas.', data: {} } }
+            field: { summary: Field yang tidak boleh diubah, value: { status: 403, message: Akun orang tua tidak boleh mengubah field notes., data: {} } }
+    FasilitasTidakBisaDicek:
+      description: recommendation-service tidak bisa dihubungi saat mengecek facility_id
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { status: 503, message: Data fasilitas sedang tidak bisa dicek. Coba lagi sebentar., data: {} }
   schemas:
     Error:
       type: object
@@ -635,6 +2580,127 @@ components:
             services: { type: string, example: 'Pemeriksaan kesehatan anak, imunisasi, penimbangan dan pengukuran balita, konsultasi gizi' }
             schedule: { type: string, description: Boleh kosong, example: '' }
             phone: { type: string, description: Boleh kosong, example: 0812-2112-9536 }
+    AkunUntukAdmin:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string, example: dr. Andi }
+        email: { type: string, example: andi@contoh.id }
+        role: { type: string, enum: [dokter, petugas] }
+        status_akun: { type: string, enum: [aktif, menunggu_verifikasi, ditolak] }
+        alasan_penolakan: { type: string }
+        tanggal_daftar: { type: string, example: '2026-12-11 03:00:00.000Z' }
+        facility_id: { type: string, description: Hanya petugas }
+        facility_name: { type: string, description: 'Hanya petugas; kosong kalau recommendation-service tidak bisa dihubungi' }
+        spesialisasi: { type: string, description: Hanya dokter }
+        tempat_praktik: { type: string, description: Hanya dokter }
+    RingkasanAdmin:
+      type: object
+      properties:
+        waktu: { type: string }
+        pengguna:
+          type: object
+          description: Per peran (orang_tua, dokter, petugas, admin), masing-masing aktif, menunggu_verifikasi, ditolak, total
+          example: { orang_tua: { aktif: 12, menunggu_verifikasi: 0, ditolak: 0, total: 12 }, dokter: { aktif: 2, menunggu_verifikasi: 1, ditolak: 0, total: 3 } }
+        anak: { type: integer }
+        pengukuran: { type: integer }
+        jadwal_bulan_ini:
+          type: object
+          properties:
+            bulan: { type: string, example: 2026-12 }
+            total: { type: integer }
+            wajib: { type: integer }
+        konsultasi: { type: object, description: 'menunggu_bayar, terbuka, ditangani, ditutup, dibatalkan, total' }
+        pesanan_home_service: { type: object, description: 'menunggu, diterima, ditolak, selesai, dibatalkan, total' }
+    RingkasanSaya:
+      type: object
+      properties:
+        peran: { type: string, enum: [orang_tua, dokter, petugas, admin] }
+        waktu: { type: string }
+        angka: { type: object, description: Isi berbeda per peran (lihat deskripsi endpoint) }
+    PantauKonsultasi:
+      type: object
+      description: Tanpa topik, pertanyaan, dan isi pesan
+      properties:
+        id: { type: string }
+        dibuat: { type: string }
+        status: { type: string }
+        payment_status: { type: string, nullable: true }
+        nama_dokter: { type: string }
+        nama_orang_tua: { type: string }
+        nama_anak: { type: string, description: Disamarkan, example: 'S***a' }
+        umur_anak_tahun: { type: integer, nullable: true }
+        jumlah_pesan: { type: integer }
+        waktu_balasan_terakhir: { type: string, nullable: true }
+    PantauKunjungan:
+      type: object
+      description: Tanpa alamat lengkap dan keluhan
+      properties:
+        id: { type: string }
+        waktu_kunjungan: { type: string }
+        status: { type: string }
+        payment_status: { type: string, nullable: true }
+        nama_dokter: { type: string }
+        nama_orang_tua: { type: string }
+        nama_anak: { type: string, example: 'R**a' }
+        area: { type: string }
+    PantauJadwal:
+      type: object
+      properties:
+        id: { type: string }
+        waktu: { type: string }
+        jenis: { type: string, enum: [wajib, tambahan] }
+        status: { type: string }
+        konfirmasi_hadir: { type: string, nullable: true, enum: [belum, hadir] }
+        facility_id: { type: string }
+        nama_faskes: { type: string }
+        nama_layanan: { type: string }
+        nama_anak: { type: string, example: 'R**a' }
+    PantauPengukuran:
+      type: object
+      description: Tanpa berat, tinggi, IMT, z-score, dan status gizi
+      properties:
+        id: { type: string }
+        tanggal_ukur: { type: string }
+        sumber: { type: string, enum: [faskes, mandiri, catatan_orang_tua] }
+        facility_id: { type: string, nullable: true }
+        nama_faskes: { type: string, nullable: true }
+        nama_anak: { type: string, example: 'R**a' }
+        umur_anak_tahun: { type: integer, nullable: true, description: Umur saat diukur }
+    PantauFaskes:
+      type: object
+      properties:
+        id: { type: string }
+        nama: { type: string }
+        jenis: { type: string }
+        kota: { type: string }
+        layanan_aktif:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              nama: { type: string }
+              layanan_rutin: { type: boolean }
+              jam_per_hari:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    hari: { type: integer }
+                    nama_hari: { type: string }
+                    jam_mulai: { type: string }
+                    jam_selesai: { type: string }
+                    durasi_slot_menit: { type: integer }
+                    kuota: { type: integer }
+        jumlah_layanan_tanpa_jam: { type: integer }
+        jumlah_petugas_aktif: { type: integer }
+        jumlah_anak_terhubung: { type: integer }
+        jadwal_bulan_ini:
+          type: object
+          properties:
+            bulan: { type: string }
+            jumlah: { type: integer }
     User:
       allOf:
         - $ref: '#/components/schemas/Record'
@@ -643,6 +2709,20 @@ components:
             name: { type: string, example: Demo Orang Tua }
             email: { type: string, example: demo@jejaktumbuh.id }
             verified: { type: boolean }
+            role: { type: string, enum: [orang_tua, petugas, dokter, admin], description: 'Dipilih saat daftar (admin tidak bisa dipilih); hanya superuser yang bisa mengubahnya' }
+            status_akun: { type: string, enum: [aktif, menunggu_verifikasi, ditolak], description: 'Orang tua langsung aktif; dokter dan petugas menunggu verifikasi admin' }
+            alasan_penolakan: { type: string, description: Diisi admin saat menolak akun, example: '' }
+            facility_id: { type: string, description: Hanya petugas, example: '' }
+            spesialisasi: { type: string, description: Profil dokter, example: '' }
+            keterangan: { type: string, description: Profil dokter, example: '' }
+            area_layanan: { type: string, description: Profil dokter, example: '' }
+            biaya_home_service: { type: integer, description: 'Profil dokter, rupiah; 0 = belum dicantumkan', example: 0 }
+            terima_konsultasi: { type: boolean, description: Profil dokter }
+            terima_home_service: { type: boolean, description: Profil dokter }
+            tempat_praktik: { type: string, description: Profil dokter, example: '' }
+            biaya_konsultasi: { type: integer, description: 'Profil dokter, rupiah; 0 = belum dicantumkan', example: 0 }
+            phone: { type: string, example: '' }
+            address: { type: string, description: Alamat bawaan untuk home service, example: '' }
     AuthResponse:
       type: object
       properties:
@@ -662,6 +2742,17 @@ components:
         - type: object
           properties:
             parent: { type: string, description: ID akun orang tua (diisi otomatis) }
+            facility_id: { type: string, description: 'Faskes yang terhubung (diisi server saat pengajuan diterima, kosong sebelumnya). Tidak bisa dikirim lewat POST/PATCH /children (403); pakai /facility-links', example: fspkmdago000001 }
+            facility_name: { type: string, description: Salinan nama fasilitas (diisi server), example: UPTD Puskesmas Dago }
+            usia_bulan: { type: integer, description: 'Hanya untuk akun petugas (data dasar), menggantikan birth_date', example: 57 }
+            pengukuran_terakhir:
+              type: object
+              nullable: true
+              description: Hanya untuk akun petugas
+              properties:
+                measured_at: { type: string, example: '2026-12-01 00:00:00.000Z' }
+                weight_kg: { type: number, example: 13.5 }
+                height_cm: { type: number, example: 95 }
     MeasurementInput:
       type: object
       required: [child, weight_kg, height_cm]
@@ -670,6 +2761,8 @@ components:
         measured_at: { type: string, example: '2026-11-01 00:00:00.000Z' }
         weight_kg: { type: number, minimum: 1, maximum: 150, example: 9.2 }
         height_cm: { type: number, description: 'Lebih dari 0, tanpa batas atas', example: 80.5 }
+        appointment: { type: string, description: 'Orang tua: opsional, jadwal wajib anak itu (menandai jadwal terpenuhi). Petugas: wajib, jadwal di fasilitasnya (pengukuran faskes)' }
+        posisi_ukur: { type: string, enum: [berbaring, berdiri], description: 'Opsional. Kosong = posisi baku untuk usia (berbaring di bawah 24 bulan, berdiri 24 bulan ke atas)' }
     Measurement:
       description: |
         PocketBase menyimpan angka kosong sebagai 0. Indikator yang tidak dihitung untuk usia
@@ -700,3 +2793,275 @@ components:
               enum: ['', gizi buruk, gizi kurang, gizi baik, gizi lebih, obesitas]
               description: Kosong untuk balita
             perlu_periksa: { type: boolean, description: true bila ada status di luar kategori normal, example: true }
+            sumber: { type: string, enum: [faskes, mandiri, catatan_orang_tua], description: 'Diisi server. catatan_orang_tua hanya ada di data sebelum 1.4.1' }
+            koreksi_posisi_cm: { type: number, enum: [0, 0.7, -0.7], description: 'Koreksi posisi Permenkes 2/2020, diisi server', example: 0.7 }
+            tinggi_terkoreksi_cm: { type: number, description: 'height_cm + koreksi_posisi_cm; dipakai untuk z_tb_u dan IMT', example: 85.7 }
+    FacilityServiceInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 100, example: Imunisasi dasar }
+        schedule: { type: string, maxLength: 200, example: 'Selasa 08.00-11.00' }
+        fee: { type: integer, minimum: 0, description: 'Rupiah. 0 berarti biaya belum dicantumkan (BUKAN gratis)', example: 0 }
+        layanan_rutin: { type: boolean, description: Dipakai untuk jadwal pemeriksaan wajib bulanan }
+    FacilityService:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - $ref: '#/components/schemas/FacilityServiceInput'
+        - type: object
+          properties:
+            facility_id: { type: string, description: ID fasilitas (dari akun petugas), example: fspkmdago000001 }
+            created_by: { type: string, description: ID akun petugas yang menambahkan }
+            fee_keterangan: { type: string, description: '"Biaya belum dicantumkan" kalau fee 0, kosong kalau ada biaya' }
+    AppointmentInput:
+      type: object
+      required: [child, service, scheduled_at]
+      properties:
+        child: { type: string, description: ID profil anak (milik orang tua, atau terhubung ke fasilitas petugas) }
+        facility_id: { type: string, description: Wajib untuk orang tua; untuk petugas diambil dari akun, example: fspkmdago000001 }
+        service: { type: string, description: ID layanan fasilitas (wajib) }
+        scheduled_at: { type: string, description: Waktu mulai slot tersedia (UTC), example: '2026-12-15 00:30:00.000Z' }
+        notes: { type: string, maxLength: 500 }
+    Appointment:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - $ref: '#/components/schemas/AppointmentInput'
+        - type: object
+          properties:
+            parent: { type: string, description: Diisi otomatis }
+            status: { type: string, enum: [menunggu, dikonfirmasi, ditolak, selesai, selesai_mandiri, dibatalkan], example: menunggu }
+            status_note: { type: string, description: Catatan petugas atau sistem, misalnya alasan ditolak }
+            jenis: { type: string, enum: [wajib, tambahan] }
+            dibuat_oleh: { type: string, enum: [sistem, petugas, orang_tua] }
+            bulan_wajib: { type: string, description: 'Bulan WIB YYYY-MM yang dicakup jadwal wajib (kosong untuk tambahan)', example: '2026-12' }
+            konfirmasi_orang_tua: { type: string, enum: ['', belum, hadir], description: Hanya jadwal wajib }
+            child_name: { type: string, description: Salinan nama anak, example: Raka }
+            facility_name: { type: string, example: UPTD Puskesmas Dago }
+            facility_address: { type: string, description: Salinan alamat fasilitas }
+            service_name: { type: string, example: Imunisasi dasar }
+            handled_by: { type: string, description: ID petugas yang terakhir mengubah status }
+    HomeVisitInput:
+      type: object
+      required: [child, assigned_doctor, area, scheduled_at, complaint]
+      properties:
+        child: { type: string }
+        assigned_doctor: { type: string, description: 'Dokter pilihan orang tua (GET /doctors?home_service=1); tidak bisa diganti' }
+        area: { type: string, maxLength: 100, description: 'Alamat kasar (kelurahan/kecamatan, kota); satu-satunya alamat yang terlihat dokter sebelum menerima', example: 'Coblong, Kota Bandung' }
+        address: { type: string, description: 'Alamat lengkap. Boleh kosong bila alamat profil akun sudah diisi. Disembunyikan dari dokter sampai ia menerima pesanan' }
+        scheduled_at: { type: string, description: Waktu mulai slot dokter (UTC), example: '2026-12-15 08:00:00.000Z' }
+        complaint: { type: string, maxLength: 1000, example: Demam 2 hari }
+    HomeVisit:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - $ref: '#/components/schemas/HomeVisitInput'
+        - type: object
+          properties:
+            parent: { type: string }
+            doctor: { type: string, description: Dokter yang menerima (kosong sampai diterima) }
+            rejected_by: { type: string, description: Dokter yang menolak (kosong kalau tidak ditolak) }
+            doctor_name: { type: string, example: dr. Demo JejakTumbuh }
+            child_name: { type: string, example: Raka }
+            status: { type: string, enum: [menunggu, diterima, ditolak, selesai, dibatalkan] }
+            status_note: { type: string }
+            fee: { type: integer, description: 'Rupiah, dari biaya_home_service dokter saat pesanan dibuat', example: 150000 }
+            payment_method: { type: string, enum: ['', transfer_bank, e_wallet, tunai] }
+            payment_status: { type: string, enum: [belum_bayar, lunas] }
+            paid_at: { type: string, description: Diisi server saat lunas, example: '2026-12-10 15:16:39.784Z' }
+            status_diubah_at: { type: string, description: 'Diisi server saat dokter (atau sistem) mengubah status; kosong untuk data sebelum 1.5.0' }
+            dilihat_orang_tua_at: { type: string, description: 'Diisi lewat POST /home-visits/{id}/dibaca' }
+    FacilityLink:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - type: object
+          properties:
+            child: { type: string }
+            child_name: { type: string, example: Raka }
+            child_sex: { type: string, enum: [L, P] }
+            parent: { type: string, description: Disembunyikan untuk petugas }
+            facility_id: { type: string, example: fspkmdago000001 }
+            facility_name: { type: string, example: UPTD Puskesmas Dago }
+            status: { type: string, enum: [menunggu, diterima, ditolak, dilepas, dibatalkan] }
+            alasan: { type: string, description: Alasan penolakan atau keterangan }
+            handled_by: { type: string, description: ID akun yang terakhir mengubah status }
+            decided_at: { type: string }
+            dilihat_orang_tua_at: { type: string, description: 'Diisi lewat POST /facility-links/{id}/dibaca' }
+            usia_bulan: { type: integer, description: Hanya untuk petugas }
+    ServiceHourInput:
+      type: object
+      required: [hari, jam_mulai, jam_selesai]
+      properties:
+        service: { type: string, description: 'Wajib untuk petugas; kosong untuk dokter' }
+        keperluan: { type: string, enum: [home_service, konsultasi], description: 'Hanya dokter; bawaan home_service. Tidak bisa diubah setelah dibuat' }
+        hari: { type: integer, minimum: 1, maximum: 7, description: '1 = Senin ... 7 = Minggu' }
+        jam_mulai: { type: string, description: 'HH:MM WIB', example: '07:30' }
+        jam_selesai: { type: string, description: 'HH:MM WIB', example: '11:00' }
+        durasi_slot_menit: { type: integer, minimum: 5, maximum: 480, description: 'Wajib kecuali keperluan konsultasi (diisi 0)', example: 30 }
+        kuota: { type: integer, minimum: 1, maximum: 500, description: 'Jumlah pemesanan per slot; wajib kecuali keperluan konsultasi (diisi 0)', example: 5 }
+    ServiceHour:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - $ref: '#/components/schemas/ServiceHourInput'
+        - type: object
+          properties:
+            facility_id: { type: string, description: Diisi server untuk jam layanan fasilitas }
+            doctor: { type: string, description: Diisi server untuk jadwal praktik dokter }
+    Slot:
+      type: object
+      properties:
+        mulai: { type: string, description: 'Waktu mulai (UTC), kirim sebagai scheduled_at', example: '2026-12-14 00:30:00.000Z' }
+        selesai: { type: string, example: '2026-12-14 01:00:00.000Z' }
+        tanggal: { type: string, description: Tanggal WIB, example: '2026-12-14' }
+        hari: { type: string, example: Senin }
+        jam: { type: string, description: Jam mulai WIB, example: '07:30' }
+        kuota: { type: integer, example: 5 }
+        sisa_kuota: { type: integer, example: 5 }
+    DoctorPublic:
+      type: object
+      description: Profil publik dokter; tanpa email, telepon, atau alamat
+      properties:
+        id: { type: string }
+        name: { type: string, example: dr. Demo JejakTumbuh }
+        spesialisasi: { type: string, example: Dokter umum (data contoh) }
+        keterangan: { type: string }
+        area_layanan: { type: string, example: 'Coblong, Kota Bandung' }
+        biaya_home_service: { type: integer, description: 'Rupiah; 0 = biaya belum dicantumkan (bukan gratis)', example: 150000 }
+        biaya_keterangan: { type: string, description: '"Biaya belum dicantumkan" kalau 0' }
+        terima_konsultasi: { type: boolean }
+        terima_home_service: { type: boolean }
+        tempat_praktik: { type: string, example: 'Praktik dokter demo, Coblong, Kota Bandung (data contoh)' }
+        biaya_konsultasi: { type: integer, description: 'Rupiah; 0 = biaya belum dicantumkan (bukan gratis)', example: 50000 }
+        biaya_konsultasi_keterangan: { type: string, description: '"Biaya belum dicantumkan" kalau 0' }
+        jadwal_konsultasi:
+          type: array
+          description: Jam dokter biasanya membalas konsultasi (WIB)
+          items:
+            type: object
+            properties:
+              hari: { type: integer, description: '1 = Senin ... 7 = Minggu' }
+              nama_hari: { type: string }
+              jam_mulai: { type: string, example: '19:00' }
+              jam_selesai: { type: string, example: '21:00' }
+        tersedia_sekarang: { type: boolean, description: 'Waktu sekarang (WIB) berada di dalam jadwal_konsultasi; selalu false kalau dokter tidak menerima konsultasi' }
+        tersedia_berikutnya: { type: string, description: 'Waktu mulai jadwal konsultasi berikutnya (UTC); kosong kalau sedang tersedia atau tidak punya jadwal', example: '2026-12-11 12:00:00.000Z' }
+        jadwal_praktik:
+          type: array
+          description: Hanya di daftar dokter
+          items:
+            type: object
+            properties:
+              hari: { type: integer }
+              nama_hari: { type: string }
+              jam_mulai: { type: string }
+              jam_selesai: { type: string }
+              durasi_slot_menit: { type: integer }
+              kuota: { type: integer }
+    SumberPanduan:
+      type: object
+      properties:
+        nama: { type: string, example: Peraturan Menteri Kesehatan RI No. 2 Tahun 2020 tentang Standar Antropometri Anak }
+        bagian: { type: string }
+        url: { type: string }
+    SnackLogInput:
+      type: object
+      required: [child, eaten_at, name, serving_size, serving_unit, portions, cekjajan_result]
+      properties:
+        child: { type: string }
+        eaten_at: { type: string, description: Tanggal makan (tidak boleh di masa depan), example: '2026-12-08 00:00:00' }
+        name: { type: string, maxLength: 100, example: Wafer cokelat }
+        serving_size: { type: number, description: Takaran saji di label gizi (> 0), example: 30 }
+        serving_unit: { type: string, enum: [g, ml] }
+        portions: { type: number, description: Jumlah takaran saji yang dimakan (> 0, boleh pecahan), example: 2 }
+        gula_g: { type: number, minimum: 0, description: Per takaran saji, example: 10 }
+        natrium_mg: { type: number, minimum: 0, description: Per takaran saji, example: 50 }
+        lemak_g: { type: number, minimum: 0, description: Per takaran saji, example: 3 }
+        cekjajan_result: { type: object, description: Respons CekJajan apa adanya }
+        nutri_level: { type: string, description: Diisi dari cekjajan_result bila kosong }
+        ringkasan: { type: string, description: Diisi dari cekjajan_result bila kosong }
+    SnackLog:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - $ref: '#/components/schemas/SnackLogInput'
+        - type: object
+          properties:
+            parent: { type: string, description: Diisi server }
+            source: { type: string, example: CekJajan (MandaBita) }
+    SnackSummary:
+      type: object
+      properties:
+        child: { type: object, properties: { id: { type: string }, name: { type: string }, sex: { type: string } } }
+        rentang: { type: object, properties: { from: { type: string }, to: { type: string }, jumlah_hari: { type: integer } } }
+        usia_bulan: { type: integer }
+        kelompok_usia: { type: string, nullable: true, description: Kelompok usia AKG 2019 }
+        jumlah_jajanan: { type: integer }
+        jumlah_porsi: { type: number }
+        zat:
+          type: object
+          properties:
+            gula: { $ref: '#/components/schemas/RingkasanZat' }
+            natrium: { $ref: '#/components/schemas/RingkasanZat' }
+            lemak: { $ref: '#/components/schemas/RingkasanZat' }
+        rekomendasi: { type: array, items: { type: string } }
+        label: { type: string }
+        sumber_data: { type: string }
+    RingkasanZat:
+      type: object
+      properties:
+        satuan: { type: string, enum: [g, mg] }
+        total: { type: number, description: Jumlah (nilai per sajian x porsi) dalam rentang }
+        rata_rata_harian: { type: number }
+        penyumbang_terbesar:
+          type: object
+          nullable: true
+          properties:
+            name: { type: string }
+            jumlah: { type: number }
+            persen_dari_total: { type: number }
+        batas_harian:
+          type: object
+          properties:
+            nilai: { type: number, nullable: true, description: null bila tidak ada sumber resmi untuk usia ini }
+            jenis: { type: string, nullable: true, enum: [batas_atas, angka_kecukupan] }
+            sumber: { type: object, nullable: true, properties: { kode: { type: string }, judul: { type: string }, tahun: { type: integer }, url: { type: string } } }
+            catatan: { type: string }
+        persen_batas: { type: number, nullable: true, description: Rata-rata harian dibanding batas harian (%) }
+    ConsultationInput:
+      type: object
+      required: [child, doctor, topic, question]
+      properties:
+        child: { type: string }
+        doctor: { type: string, description: 'Dokter pilihan (GET /doctors?konsultasi=1); tidak bisa diganti' }
+        topic: { type: string, maxLength: 100, example: Nafsu makan }
+        question: { type: string, maxLength: 2000 }
+    Consultation:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - $ref: '#/components/schemas/ConsultationInput'
+        - type: object
+          properties:
+            parent: { type: string }
+            doctor_name: { type: string }
+            child_name: { type: string, example: Salsa }
+            status: { type: string, enum: [menunggu_bayar, terbuka, ditangani, ditutup, dibatalkan], description: 'menunggu_bayar sampai orang tua membayar (konsultasi berbiaya; tidak terlihat oleh dokter), terbuka sampai dokter membalas pertama kali, dibatalkan oleh orang tua sebelum bayar' }
+            fee: { type: integer, description: 'Rupiah, dari biaya_konsultasi dokter saat dibuat; 0 = biaya belum dicantumkan (tidak ada pembayaran)', example: 50000 }
+            payment_status: { type: string, enum: ['', belum_bayar, lunas], description: Kosong untuk konsultasi tanpa biaya dan data sebelum 1.5.1 }
+            payment_method: { type: string, enum: ['', transfer_bank, e_wallet, tunai] }
+            paid_at: { type: string, description: Diisi server saat lunas, example: '2026-12-11 10:00:00.000Z' }
+            closed_at: { type: string }
+            catatan_sistem: { type: string, description: 'Keterangan perubahan oleh sistem, misalnya konsultasi lama tanpa dokter yang ditutup' }
+            dibaca_orang_tua_at: { type: string, description: 'Waktu terakhir orang tua menandai dibaca (diisi server)' }
+            dibaca_dokter_at: { type: string, description: 'Waktu terakhir dokter yang dipilih menandai dibaca (diisi server)' }
+            belum_dibaca: { type: boolean, description: 'Hanya untuk orang tua pemilik dan dokter yang dipilih: ada pesan dari pihak lain yang lebih baru dari waktu terakhir ia membaca' }
+    ConsultationMessageInput:
+      type: object
+      required: [consultation, body]
+      properties:
+        consultation: { type: string }
+        body: { type: string, maxLength: 2000 }
+    ConsultationMessage:
+      allOf:
+        - $ref: '#/components/schemas/Record'
+        - $ref: '#/components/schemas/ConsultationMessageInput'
+        - type: object
+          properties:
+            sender: { type: string, description: Diisi server }
+            sender_role: { type: string, enum: [orang_tua, dokter] }

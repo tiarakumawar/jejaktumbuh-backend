@@ -35,14 +35,20 @@ function hitungStatusGizi(e) {
   }
   const errUsia = growth.validasiUsia(growth.ageInMonths(birth, measured));
   if (errUsia) throw new BadRequestError(errUsia);
+  const posisi = rec.getString("posisi_ukur");
+  const errPosisi = growth.validasiPosisi(posisi);
+  if (errPosisi) throw new BadRequestError(errPosisi);
 
-  const hasil = growth.assess(child.getString("sex"), birth, measured, weight, height);
+  // height_cm tetap nilai asli; koreksi posisi (Permenkes 2/2020, lihat growth.js) disimpan di
+  // koreksi_posisi_cm dan tinggi_terkoreksi_cm, dan dipakai untuk z-score TB/U dan IMT.
+  const hasil = growth.assess(child.getString("sex"), birth, measured, weight, height, posisi);
   // Field angka yang tidak berlaku disimpan 0 oleh PocketBase; penanda yang
   // dipakai adalah status yang kosong ("") dan kolom kelompok_usia.
   const fields = [
     "age_months", "kelompok_usia",
     "z_bb_u", "status_bb_u", "z_tb_u", "status_tb_u",
     "imt", "z_imt_u", "status_imt_u", "perlu_periksa",
+    "koreksi_posisi_cm", "tinggi_terkoreksi_cm",
   ];
   for (const f of fields) rec.set(f, hasil[f]);
 }

@@ -22,7 +22,37 @@ const BATAS = {
   USIA_MAKS: 228,         // bulan (19 tahun tepat; tabel WHO 2007 berakhir di 228 bulan)
   BALITA_MAKS: 60,        // bulan; 0-60 = balita, 61-228 = anak_remaja
   BB_U_MAKS: 120,         // bulan; BB/U hanya dihitung sampai usia 10 tahun
+  BERDIRI_MIN: 24,        // bulan; mulai usia ini posisi baku berdiri (tinggi badan)
 };
+
+// ---- Koreksi posisi ukur (panjang badan berbaring / tinggi badan berdiri) ----
+// Sumber: Permenkes RI No. 2 Tahun 2020 tentang Standar Antropometri Anak, Lampiran, BAB II
+// "Penilaian Status Gizi Anak", paragraf kedua (Berita Negara RI Tahun 2020 No. 7, hal. 12):
+//   "Indeks Panjang Badan (PB) digunakan pada anak umur 0-24 bulan yang diukur dengan posisi
+//   terlentang. Bila anak umur 0-24 bulan diukur dengan posisi berdiri, maka hasil pengukurannya
+//   dikoreksi dengan menambahkan 0,7 cm. Sementara untuk indeks Tinggi Badan (TB) digunakan pada
+//   anak umur di atas 24 bulan yang diukur dengan posisi berdiri. Bila anak umur di atas 24 bulan
+//   diukur dengan posisi terlentang, maka hasil pengukurannya dikoreksi dengan mengurangkan 0,7 cm."
+// Paragraf yang sama: umur dihitung dalam bulan penuh (sama dengan ageInMonths).
+// Batas yang dipakai: di bawah 24 bulan = berbaring, 24 bulan ke atas = berdiri (keputusan tim).
+// Alasannya, baris 24 bulan di tabel WHO yang dipakai (who_lms.js, hfa) adalah tinggi badan
+// berdiri (median laki-laki 87,1161 cm), jadi anak 24 bulan dibandingkan dengan kurva berdiri.
+// Teks Permenkes menyebut "0-24 bulan" untuk PB, sehingga tepat di 24 bulan keduanya berbeda.
+const KOREKSI_POSISI_CM = 0.7;
+const POSISI_UKUR = ["berbaring", "berdiri"];
+
+// Koreksi (cm) yang ditambahkan ke hasil ukur. posisi kosong = dianggap posisi baku untuk usianya.
+function koreksiPosisi(ageMonths, posisi) {
+  if (posisi === "berdiri" && ageMonths < BATAS.BERDIRI_MIN) return KOREKSI_POSISI_CM;
+  if (posisi === "berbaring" && ageMonths >= BATAS.BERDIRI_MIN) return -KOREKSI_POSISI_CM;
+  return 0;
+}
+
+function validasiPosisi(posisi) {
+  if (posisi === "" || posisi === undefined || posisi === null) return null;
+  if (!POSISI_UKUR.includes(posisi)) return "Posisi ukur (posisi_ukur) harus berbaring atau berdiri.";
+  return null;
+}
 
 // Usia dalam bulan penuh (WHO memakai 1 bulan = 30,4375 hari)
 function ageInMonths(birthDate, measuredAt) {
@@ -129,12 +159,15 @@ function validasiTanggalLahir(birthDate, now) {
 // sex: "L" atau "P". Mengembalikan semua field hasil; field yang tidak berlaku
 // untuk kelompok usia tersebut bernilai null (angka) atau "" (status).
 // Kalau usia di luar 0-228 bulan, supported = false.
-function assess(sex, birthDate, measuredAt, beratMasuk, tinggiMasuk) {
+// posisi (opsional): "berbaring" atau "berdiri". z-score TB/U (PB/U) dan IMT memakai tinggi
+// terkoreksi; tinggi asli tidak diubah (disimpan di height_cm oleh pemanggil).
+function assess(sex, birthDate, measuredAt, beratMasuk, tinggiMasuk, posisi) {
   const weightKg = Number(beratMasuk);
-  const heightCm = Number(tinggiMasuk);
   const age = ageInMonths(birthDate, measuredAt);
   if (age < 0 || age > BATAS.USIA_MAKS) return { age_months: age, supported: false };
   const round = (n) => Math.round(n * 100) / 100 + 0;
+  const koreksi = koreksiPosisi(age, posisi || "");
+  const heightCm = round(Number(tinggiMasuk) + koreksi);
 
   const hasil = {
     age_months: age,
@@ -144,6 +177,8 @@ function assess(sex, birthDate, measuredAt, beratMasuk, tinggiMasuk) {
     z_tb_u: null, status_tb_u: "",
     imt: null, z_imt_u: null, status_imt_u: "",
     perlu_periksa: false,
+    koreksi_posisi_cm: koreksi,
+    tinggi_terkoreksi_cm: heightCm,
   };
 
   let wLms, hLms, bLms = null;
@@ -180,6 +215,10 @@ function assess(sex, birthDate, measuredAt, beratMasuk, tinggiMasuk) {
 
 module.exports = {
   BATAS,
+  KOREKSI_POSISI_CM,
+  POSISI_UKUR,
+  koreksiPosisi,
+  validasiPosisi,
   ageInMonths,
   zscore,
   hitungImt,

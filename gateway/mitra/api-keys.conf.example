@@ -1,0 +1,15 @@
+# Contoh daftar API key kelompok mitra untuk gateway JejakTumbuh.
+# File ini hanya contoh dan TIDAK dibaca Nginx (pola yang dimuat: api-keys*.conf).
+#
+# Cara pakai di server (STB atau staging):
+#   cp gateway/mitra/api-keys.conf.example gateway/mitra/api-keys.conf
+#   lalu ganti key contoh dengan key asli. File api-keys.conf tidak di-commit (.gitignore).
+#
+# Format: satu baris per kelompok, "KEY" "NamaKelompok";
+# Buat key acak, misalnya: openssl rand -hex 24
+# Nama kelompok dicatat di log akses gateway (mitra="...").
+#
+# Memberi key  : tambah baris, lalu  docker compose exec gateway nginx -s reload
+# Mencabut key : hapus barisnya, lalu docker compose exec gateway nginx -s reload
+
+"contoh-key-ganti-dengan-hasil-openssl-rand-hex-24" "KelompokContoh";

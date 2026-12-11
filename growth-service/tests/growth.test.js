@@ -202,3 +202,59 @@ test("zscore tidak menghasilkan NaN saat L = 0", () => {
   assert.ok(Number.isFinite(z));
   assert.ok(z > 3);
 });
+
+// ---- Koreksi posisi ukur 0,7 cm (Permenkes RI No. 2 Tahun 2020, Lampiran BAB II, hal. 12) ----
+test("koreksi posisi: di bawah 24 bulan berdiri +0,7 cm, 24 bulan ke atas berbaring -0,7 cm", () => {
+  assert.equal(g.koreksiPosisi(23, "berdiri"), 0.7);
+  assert.equal(g.koreksiPosisi(0, "berdiri"), 0.7);
+  assert.equal(g.koreksiPosisi(23, "berbaring"), 0);
+  assert.equal(g.koreksiPosisi(24, "berbaring"), -0.7);
+  assert.equal(g.koreksiPosisi(120, "berbaring"), -0.7);
+  assert.equal(g.koreksiPosisi(24, "berdiri"), 0);
+  assert.equal(g.koreksiPosisi(30, ""), 0);
+  assert.equal(g.koreksiPosisi(10, ""), 0);
+});
+
+test("batas 24 bulan: 23 bulan berdiri dikoreksi naik, 24 bulan berdiri tidak dikoreksi", () => {
+  const h23 = g.assess("L", LAHIR, padaUsia(23), 12, 85, "berdiri");
+  assert.equal(h23.age_months, 23);
+  assert.equal(h23.koreksi_posisi_cm, 0.7);
+  assert.equal(h23.tinggi_terkoreksi_cm, 85.7);
+  const h24 = g.assess("L", LAHIR, padaUsia(24), 12, 85, "berdiri");
+  assert.equal(h24.age_months, 24);
+  assert.equal(h24.koreksi_posisi_cm, 0);
+  assert.equal(h24.tinggi_terkoreksi_cm, 85);
+});
+
+test("z-score TB/U dan IMT memakai tinggi terkoreksi (kedua arah)", () => {
+  // 23 bulan diukur berdiri 85 cm -> dinilai seperti panjang badan 85,7 cm
+  const naik = g.assess("P", LAHIR, padaUsia(23), 11, 85, "berdiri");
+  const acuanNaik = g.assess("P", LAHIR, padaUsia(23), 11, 85.7);
+  assert.equal(naik.z_tb_u, acuanNaik.z_tb_u);
+  assert.equal(naik.imt, acuanNaik.imt);
+  assert.notEqual(naik.z_tb_u, g.assess("P", LAHIR, padaUsia(23), 11, 85).z_tb_u);
+  // 36 bulan diukur berbaring 95 cm -> dinilai seperti tinggi badan 94,3 cm
+  const turun = g.assess("L", LAHIR, padaUsia(36), 14, 95, "berbaring");
+  const acuanTurun = g.assess("L", LAHIR, padaUsia(36), 14, 94.3);
+  assert.equal(turun.koreksi_posisi_cm, -0.7);
+  assert.equal(turun.tinggi_terkoreksi_cm, 94.3);
+  assert.equal(turun.z_tb_u, acuanTurun.z_tb_u);
+  assert.equal(turun.imt, acuanTurun.imt);
+  // anak usia sekolah: IMT/U ikut memakai tinggi terkoreksi
+  const remaja = g.assess("L", LAHIR, padaUsia(132), 35, 145, "berbaring");
+  assert.equal(remaja.z_imt_u, g.assess("L", LAHIR, padaUsia(132), 35, 144.3).z_imt_u);
+});
+
+test("tanpa posisi atau posisi baku: tidak ada koreksi, hasil sama seperti sebelumnya", () => {
+  const lama = g.assess("L", LAHIR, padaUsia(18), 10, 80);
+  assert.equal(lama.koreksi_posisi_cm, 0);
+  assert.equal(lama.tinggi_terkoreksi_cm, 80);
+  assert.equal(g.assess("L", LAHIR, padaUsia(18), 10, 80, "berbaring").z_tb_u, lama.z_tb_u);
+});
+
+test("validasi posisi_ukur", () => {
+  assert.equal(g.validasiPosisi(""), null);
+  assert.equal(g.validasiPosisi("berdiri"), null);
+  assert.equal(g.validasiPosisi("berbaring"), null);
+  assert.match(g.validasiPosisi("duduk"), /berbaring atau berdiri/);
+});

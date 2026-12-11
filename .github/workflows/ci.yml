@@ -8,7 +8,7 @@ on:
 
 jobs:
   tes-perhitungan:
-    name: Tes perhitungan status gizi (growth.js)
+    name: Tes status gizi, aturan peran, dan ringkasan jajan (growth.js, aturan.js, jajan.js)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -16,7 +16,8 @@ jobs:
         with:
           node-version: 22
       - name: Jalankan tes Node
-        run: node --test growth-service/tests/growth.test.js
+        # File tes disebut satu per satu (argumen folder tidak didukung semua versi Node)
+        run: node --test growth-service/tests/growth.test.js growth-service/tests/aturan.test.js growth-service/tests/jajan.test.js growth-service/tests/slot.test.js growth-service/tests/jadwal_wajib.test.js growth-service/tests/panduan_ukur.test.js growth-service/tests/ringkasan.test.js growth-service/tests/pantau.test.js
 
   cek-konfigurasi:
     name: Cek docker compose, Nginx, dan skrip deploy/backup
@@ -34,14 +35,17 @@ jobs:
         run: docker compose --profile tunnel config --quiet
 
       - name: nginx -t memakai image yang sama dengan gateway
-        # Nama service diarahkan ke 127.0.0.1 karena container service lain tidak dijalankan di sini
+        # Nama service diarahkan ke 127.0.0.1 karena container service lain tidak dijalankan di sini.
+        # Daftar API key asli tidak ada di repo, jadi dipakai file contoh.
         run: |
+          cp gateway/mitra/api-keys.conf.example gateway/mitra/api-keys.conf
           IMAGE=$(docker compose config --images | grep nginx)
           docker run --rm \
             --add-host growth-service:127.0.0.1 \
             --add-host recommendation-service:127.0.0.1 \
             -v "$PWD/gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
             -v "$PWD/gateway/docs:/usr/share/nginx/docs:ro" \
+            -v "$PWD/gateway/mitra:/etc/nginx/mitra:ro" \
             "$IMAGE" nginx -t
 
       - name: shellcheck skrip deploy dan backup
